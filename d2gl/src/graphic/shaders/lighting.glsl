@@ -47,17 +47,18 @@ uniform float u_BlobStrength;
 uniform vec4 u_Blobs[64];           // xy: foot (game px, y up), z: radius, w: weight
 uniform sampler2D u_HeightTexture;  // x: height above the ground (game px), y: kind (0 floor, 1 card, 2/3 left/right wall)
 uniform vec4 u_Depth;               // x: 3D lighting on, y: traced shadow strength (0 off), z: occluder thickness, w: shadowed lights
-uniform vec4 u_Depth2;              // x: light size (game px, soft shadows), y: shadow reach^2 (light radii), z: depth darkening
+uniform vec4 u_Depth2;              // x: light size (game px, soft shadows), y: shadow reach^2 (light radii), z: depth darkening, w: relief of walls and characters
 uniform int u_DepthDebug;
 
 in vec2 v_TexCoord;
 
 // Height for surface relief: brightness of the unlit surface. D2's tiles were rendered from lit 3D scenes, so
-// brightness slopes follow the stones' real bumps closely enough. Neighbours that aren't floor or wall (a
-// character standing there) count as flat so sprite outlines don't emboss the ground.
+// brightness slopes follow the stones' real bumps closely enough. Neighbours of another surface kind (a character
+// on the floor, the floor around a character) count as flat so outlines don't emboss each other.
+float g_Surface = 0.0; // surface tag of the pixel being lit
 float reliefHeight(vec2 uv, float h0)
 {
-	if (textureLod(u_EmissionTexture, uv, 0.0).a < 0.35) // Lod: called in loops and branches (no derivatives there)
+	if (abs(textureLod(u_EmissionTexture, uv, 0.0).a - g_Surface) > 0.1) // Lod: called in loops and branches (no derivatives there)
 		return h0;
 	return dot(textureLod(u_AlbedoTexture, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
 }
@@ -116,6 +117,7 @@ void main()
 
 	// Shadow mask, lightly blurred (one game px), only on surfaces that receive shadows.
 	float surface = texture(u_EmissionTexture, v_TexCoord).a; // 1 floor, 0.5 wall, 0.2 sprite, 0 glow
+	g_Surface = surface;
 	float occ_w = surface > 0.35 ? surface : 0.0; // floors full, walls half (as before), sprites none
 	vec4 occ = min(texture(u_ShadowTexture, v_TexCoord), 1.0) * occ_w;
 	vec4 occ2 = min(texture(u_ShadowTexture2, v_TexCoord), 1.0) * occ_w;
@@ -160,9 +162,9 @@ void main()
 		ao *= u_Lighting.w;
 	}
 
-	// Surface normal from the brightness slope (floors and walls only).
+	// Surface normal from the brightness slope: floors on one control, walls and characters (opaque sprites) on another.
 	vec3 n = vec3(0.0, 0.0, 1.0);
-	float relief = surface > 0.35 ? u_ShadowParams.w : 0.0;
+	float relief = surface > 0.75 ? u_ShadowParams.w : surface > 0.1 ? u_Depth2.w : 0.0;
 	if (relief > 0.0) {
 		// Slope over 1 and 2 px: the wider one calms the tiles' dithering into broader bumps.
 		vec2 dx = vec2(px.x, 0.0), dy = vec2(0.0, px.y);
@@ -179,8 +181,7 @@ void main()
 	if (kind == 1) { N = vec3(0.0, 0.4472, -0.8944); B = vec3(0.0, 0.8944, 0.4472); }
 	else if (kind == 2) { N = vec3(0.7071, 0.0, -0.7071); T = vec3(0.7071, 0.0, 0.7071); B = vec3(0.0, 1.0, 0.0); }
 	else if (kind == 3) { N = vec3(-0.7071, 0.0, -0.7071); T = vec3(0.7071, 0.0, -0.7071); B = vec3(0.0, 1.0, 0.0); }
-	if (kind != 1)
-		N = normalize(N * n.z + T * n.x + B * n.y); // relief bumps in the surface's own frame
+	N = normalize(N * n.z + T * n.x + B * n.y); // relief bumps in the surface's own frame
 	// Per-pixel noise for the shadow rays, anchored to the world: it scrolls with the ground instead of crawling over it.
 	vec2 rs = vec2(textureSize(u_HeightTexture, 0)) * px; // render px per game px
 	vec2 wq = floor(gl_FragCoord.xy - floor(u_Origin.xy * rs + 0.5));
@@ -237,7 +238,7 @@ void main()
 		}
 		// Relief shadows: march the brightness height toward the light; bumps shadow the cracks behind them, long
 		// when the light is low (far), none right under it. Height: up to 4 game px per relief unit.
-		if (relief > 0.0 && f > 0.003) {
+		if (relief > 0.0 && f > 0.003 && surface > 0.35) { // floors and walls: on characters it would speckle
 			vec2 toL = u_LightPos[i].xy - p;
 			float dist = length(toL * vec2(1.0, 2.0));
 			vec2 dir = toL / max(length(toL), 1e-3);

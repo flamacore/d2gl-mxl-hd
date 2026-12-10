@@ -709,7 +709,7 @@ void Context::renderThread(void* context)
 					ctx->m_lighting_pipeline->setUniformVec4f("u_GI", { App.gi.active ? App.gi.strength.value : 0.0f, lod, 1.0f / (App.gi.reach.value * App.gi.reach.value), 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Depth", { App.depth.active ? 1.0f : 0.0f, (traced && App.shadows.active) ? App.shadows.strength.value : 0.0f, App.depth.thickness.value, (traced && App.shadows.active) ? (float)pl.shadowed : 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Origin", { pl.origin, 0.0f, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Depth2", { App.shadows.softness.value, App.shadows.reach.value * App.shadows.reach.value, App.depth.fog.value, 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Depth2", { App.shadows.softness.value, App.shadows.reach.value * App.shadows.reach.value, App.depth.fog.value, App.lighting.relief_objects.value });
 					ctx->m_lighting_pipeline->setUniform1i("u_DepthDebug", App.depth.active && App.depth.debug ? 1 : 0);
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Wet", { App.wet.active ? ctx->m_wetness : 0.0f, App.wet.darken.value, App.wet.reflections.value, App.wet.length.value });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_ShadowParams", { (float)shadowed, App.shadows.strength.value, App.shadows.reach.value, App.lighting.relief.value });

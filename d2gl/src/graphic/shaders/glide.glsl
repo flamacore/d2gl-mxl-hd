@@ -117,6 +117,7 @@ const int INTERP_FIRST_LAYER = 512; // AnimInterp::FIRST_LAYER
 const int INTERP_FLOW_LAYER = 576;  // AnimInterp::FLOW_LAYER
 vec2 g_CurOffset = vec2(0.0);       // warp of the current frame's texel lookups (animation interpolation)
 float g_EdgeAlpha = 1.0;            // coverage of soft sprite edges (blend 0 alpha-blends)
+int g_Class = 0;                    // draw class (see v_TexIds.y)
 
 // Motion of the previous frame at texel q (8x8 cells, bilinear between cell centres), in texels.
 vec2 interpFlow(int slot, vec2 q)
@@ -138,8 +139,12 @@ vec2 interpFlow(int slot, vec2 q)
 const float EFFECT_SPRITE = 0.65; // inherent dimming of additive effect sprites, on top of the slider
 const float CLASS_STRENGTH[5] = float[](0.0, 0.5, 1.0, 0.75, 0.0);
 
+// Outside the cell the texture is mirrored: D2 cuts walls into 32 px blocks and big sprites into chunks, and
+// repeating the edge texel instead smoothed the edge columns differently, showing every join as a line.
 vec4 fetchTexel(ivec2 p, ivec2 lo, ivec2 hi, bool ckey)
 {
+	p = max(p, 2 * lo - 1 - p); // p < lo: reflected inside (GLSL 3.3 has no integer mix)
+	p = min(p, 2 * hi + 1 - p);
 	int idx = int(texelFetch(u_Texture, ivec3(clamp(p, lo, hi), v_TexIds.x), 0).r * 255.0 + 0.5);
 	return vec4(u_Palette[idx].rgb, (ckey && idx == 0) ? 0.0 : 1.0);
 }
@@ -203,8 +208,10 @@ vec3 steerSample(vec2 tpf, ivec2 tp, float amount, bool ckey, bool soft, out flo
 		wsum += ws[k];
 	}
 	float alpha = s1.a / wsum;
-	// tiles keep their exact texel outline: neighbouring tiles' stair steps interlock, straightened ones leave seams
-	coverage = !ckey ? 1.0 : soft ? clamp((alpha - 0.5) / max(fwidth(alpha), 1e-3) + 0.5, 0.0, 1.0) : T[12].a;
+	// Floors keep their exact texel outline (diamonds interlock everywhere). Walls cut hard at the straightened 0.5
+	// contour: a neighbouring tile's complementary stair straightens to the same line, so joins stay sealed, and
+	// TAA anti-aliases the line. Soft (blended) edges would let the background leak through joins.
+	coverage = !ckey ? 1.0 : soft ? clamp((alpha - 0.5) / max(fwidth(alpha), 1e-3) + 0.5, 0.0, 1.0) : g_Class == 3 ? step(0.5, alpha) : T[12].a;
 	if (s1.a <= 1e-5)
 		return vec3(0.0);
 	vec3 ref = s1.rgb / s1.a;
@@ -352,6 +359,7 @@ void main()
 		float ca; // coverage of the current frame
 		if (u_SpriteFilter.x > 0.0 && cls > 0) {
 			float coverage;
+			g_Class = cls;
 			color = vec4(spriteSample(u_SpriteFilter.x * CLASS_STRENGTH[cls], ckey, cls == 1, coverage), 1.0);
 			ca = ckey ? coverage : 1.0;
 		} else {

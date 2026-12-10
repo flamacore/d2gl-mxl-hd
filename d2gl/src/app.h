@@ -146,6 +146,8 @@ struct D2GLApp {
 		bool steer = true; // steering kernel regression instead of xBR + bilateral
 	} sprite_filter;
 
+	bool hd2d = true; // master switch of everything on the HD-2D tab, for quick before/after
+
 	struct { // temporal anti-aliasing of the lit world (glide): jittered frames blended along camera and unit motion
 		bool active = true;
 		Range<float> blend = { 0.1f, 0.04f, 0.5f }; // weight of the current frame
@@ -157,7 +159,8 @@ struct D2GLApp {
 		Range<float> radius = { 0.0f, -2.0f, 2.0f };
 		Range<float> darkness = { 0.4f, 0.0f, 2.0f };
 		Range<float> effects = { 0.5f, 0.1f, 1.0f }; // brightness of additive effects (spells)
-		Range<float> relief = { 1.0f, 0.0f, 3.0f };  // floor and wall bumps under point lights (normals from brightness)
+		Range<float> relief = { 1.0f, 0.0f, 3.0f };  // floor bumps under point lights (normals from brightness)
+		Range<float> relief_objects = { 0.8f, 0.0f, 3.0f }; // the same for walls and characters
 		Range<float> smoothing = { 0.85f, 0.0f, 0.97f };
 	} lighting;
 
@@ -261,6 +264,25 @@ struct D2GLApp {
 // clang-format on
 
 extern D2GLApp App;
+
+// HD-2D master switch: off parks every effect without touching its saved setting, on brings them back.
+inline void applyHD2D()
+{
+	static bool parked = false;
+	static bool saved[5] = {};
+	bool* flags[5] = { &App.sprite_filter.active, &App.taa.active, &App.anim_interp.active, &App.lighting.active, &App.depth.active };
+	if (!App.hd2d && !parked) {
+		for (int i = 0; i < 5; i++) {
+			saved[i] = *flags[i];
+			*flags[i] = false;
+		}
+		parked = true;
+	} else if (App.hd2d && parked) {
+		for (int i = 0; i < 5; i++)
+			*flags[i] = saved[i];
+		parked = false;
+	}
+}
 
 void dllAttach(HMODULE hmodule);
 void dllDetach();

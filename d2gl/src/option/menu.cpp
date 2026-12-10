@@ -310,153 +310,6 @@ void Menu::draw()
 				drawDescription("Radius of the sampling pattern.", m_colors[Color::Gray], 12);
 			ImGui::EndDisabled();
 			drawSeparator();
-			ImGui::BeginDisabled(!ISGLIDE3X());
-				drawCheckbox_m("Sprite Filter", App.sprite_filter.active, "Edge-preserving denoise per sprite (floors strongest, UI untouched).", sprite_filter)
-					saveBool("Graphic", "sprite_filter", App.sprite_filter.active);
-				ImGui::BeginDisabled(!App.sprite_filter.active);
-					drawSlider_m(float, "", App.sprite_filter.strength, "%.3f", "", sprite_filter_strength)
-						saveFloat("Graphic", "sprite_filter_strength", App.sprite_filter.strength.value);
-					drawDescription("How much grit is smoothed away.", m_colors[Color::Gray], 12);
-					drawSlider_m(float, "", App.sprite_filter.sigma, "%.3f", "", sprite_filter_sigma)
-						saveFloat("Graphic", "sprite_filter_sigma", App.sprite_filter.sigma.value);
-					drawDescription("Color difference treated as grit (higher = softer edges).", m_colors[Color::Gray], 12);
-					drawCheckbox_m("Steering Kernel", App.sprite_filter.steer, "Edge-direction aware smoothing: straight edges stay straight, grit between them is averaged (off: xBR).", sprite_filter_steer)
-						saveBool("Graphic", "sprite_filter_steer", App.sprite_filter.steer);
-				ImGui::EndDisabled();
-				drawSeparator();
-				drawCheckbox_m("Temporal Anti-Aliasing", App.taa.active, "Blends sub-pixel shifted frames over time: finer edges, no shimmer while scrolling.", taa)
-					saveBool("Graphic", "taa", App.taa.active);
-				ImGui::BeginDisabled(!App.taa.active);
-					drawSlider_m(float, "", App.taa.blend, "%.3f", "", taa_blend)
-						saveFloat("Graphic", "taa_blend", App.taa.blend.value);
-					drawDescription("Weight of each new frame (lower = smoother, more trailing).", m_colors[Color::Gray], 12);
-				ImGui::EndDisabled();
-				drawSeparator();
-				drawCheckbox_m("Dynamic Lighting", App.lighting.active, "Glowing effects (spells, fire, auras) light the scene.", lighting)
-					saveBool("Graphic", "lighting", App.lighting.active);
-				ImGui::BeginDisabled(!App.lighting.active);
-					drawSlider_m(float, "", App.lighting.intensity, "%.3f", "", lighting_intensity)
-						saveFloat("Graphic", "lighting_intensity", App.lighting.intensity.value);
-					drawDescription("Light strength.", m_colors[Color::Gray], 12);
-					drawSlider_m(float, "", App.lighting.radius, "%.3f", "", lighting_radius)
-						saveFloat("Graphic", "lighting_radius", App.lighting.radius.value);
-					drawDescription("How far light reaches.", m_colors[Color::Gray], 12);
-					drawSlider_m(float, "", App.lighting.darkness, "%.3f", "", lighting_darkness)
-						saveFloat("Graphic", "lighting_darkness", App.lighting.darkness.value);
-					drawDescription("Darkens the scene so lights stand out.", m_colors[Color::Gray], 12);
-					drawSlider_m(float, "", App.lighting.smoothing, "%.3f", "", lighting_smoothing)
-						saveFloat("Graphic", "lighting_smoothing", App.lighting.smoothing.value);
-					drawDescription("Calms light flicker (higher = slower to react).", m_colors[Color::Gray], 12);
-					drawSlider_m(float, "", App.lighting.effects, "%.2f", "", lighting_effects)
-						saveFloat("Graphic", "lighting_effects", App.lighting.effects.value);
-					drawDescription("Brightness of spells and glowing effects.", m_colors[Color::Gray], 12);
-					drawSlider_m(float, "", App.lighting.relief, "%.2f", "", lighting_relief)
-						saveFloat("Graphic", "lighting_relief", App.lighting.relief.value);
-					drawDescription("Surface relief: bumps on floors and walls catch the light.", m_colors[Color::Gray], 12);
-					drawCheckbox_m("Light Shadows", App.shadows.active, "Characters and objects cast soft shadows from nearby lights.", shadows)
-						saveBool("Graphic", "shadows", App.shadows.active);
-					ImGui::BeginDisabled(!App.shadows.active);
-						drawSlider_m(float, "", App.shadows.strength, "%.3f", "", shadows_strength)
-							saveFloat("Graphic", "shadows_strength", App.shadows.strength.value);
-						drawDescription("How dark shadows are.", m_colors[Color::Gray], 12);
-						drawSlider_m(float, "", App.shadows.softness, "%.1f", "", shadows_softness)
-							saveFloat("Graphic", "shadows_softness", App.shadows.softness.value);
-						drawDescription("Light size: softer shadow edges.", m_colors[Color::Gray], 12);
-						ImGui::BeginDisabled(App.depth.active); // 3D: lights know their height, rays their length
-							drawSlider_m(float, "", App.shadows.height, "%.0f", "", shadows_height)
-								saveFloat("Graphic", "shadows_height", App.shadows.height.value);
-							drawDescription("Light height: lower = longer shadows (not with 3D).", m_colors[Color::Gray], 12);
-							drawSlider_m(float, "", App.shadows.length, "%.2f", "", shadows_length)
-								saveFloat("Graphic", "shadows_length", App.shadows.length.value);
-							drawDescription("Longest shadow, in body heights (not with 3D).", m_colors[Color::Gray], 12);
-						ImGui::EndDisabled();
-						ImGui::BeginDisabled(!App.depth.active);
-							drawSlider_m(float, "", App.depth.lights, "%.0f", "", depth_shadow_lights)
-								saveFloat("Graphic", "depth_shadow_lights", App.depth.lights.value);
-							drawDescription("3D: how many of the strongest lights cast shadows.", m_colors[Color::Gray], 12);
-							drawSlider_m(float, "", App.depth.thickness, "%.0f", "", depth_thickness)
-								saveFloat("Graphic", "depth_thickness", App.depth.thickness.value);
-							drawDescription("3D: sprite thickness (walls 3x), game px.", m_colors[Color::Gray], 12);
-						ImGui::EndDisabled();
-						drawSlider_m(float, "", App.shadows.reach, "%.2f", "", shadows_reach)
-							saveFloat("Graphic", "shadows_reach", App.shadows.reach.value);
-						drawDescription("How far from a light shadows show, in light radii.", m_colors[Color::Gray], 12);
-						drawCheckbox_m("Hide D2 Shadows", App.shadows.hide_d2, "Turn off the game's own skewed sprite shadows.", shadows_hide_d2)
-							saveBool("Graphic", "shadows_hide_d2", App.shadows.hide_d2);
-						drawSlider_m(float, "", App.shadows.contact, "%.2f", "", shadows_contact)
-							saveFloat("Graphic", "shadows_contact", App.shadows.contact.value);
-						drawDescription("Soft shadow right under characters' feet.", m_colors[Color::Gray], 12);
-					ImGui::EndDisabled();
-					if (ImGui::CollapsingHeader("Ambient Occlusion")) {
-						drawCheckbox_m("Enable AO", App.ao.active, "Shading under walls and props, and in cracks.", ao)
-							saveBool("Graphic", "ao", App.ao.active);
-						ImGui::BeginDisabled(!App.ao.active);
-							drawSlider_m(float, "", App.ao.strength, "%.2f", "", ao_strength)
-								saveFloat("Graphic", "ao_strength", App.ao.strength.value);
-							drawDescription("Overall strength.", m_colors[Color::Gray], 12);
-							drawSlider_m(float, "", App.ao.blur, "%.1f", "", ao_blur)
-								saveFloat("Graphic", "ao_blur", App.ao.blur.value);
-							drawDescription("Blur: softens contact edges and cracks (game px).", m_colors[Color::Gray], 12);
-							drawSeparator();
-							drawLabel("Contact Shading", m_colors[Color::Orange]);
-							drawSlider_m(float, "", App.ao.contact, "%.2f", "", ao_contact)
-								saveFloat("Graphic", "ao_contact", App.ao.contact.value);
-							drawDescription("Darkness on the floor at the base of walls and props.", m_colors[Color::Gray], 12);
-							drawSlider_m(float, "", App.ao.contact_length, "%.0f", "", ao_contact_length)
-								saveFloat("Graphic", "ao_contact_length", App.ao.contact_length.value);
-							drawDescription("Length: how far it reaches onto the floor (game px).", m_colors[Color::Gray], 12);
-							drawSeparator();
-							drawLabel("Cavity Shading", m_colors[Color::Orange]);
-							drawSlider_m(float, "", App.ao.cavity, "%.2f", "", ao_cavity)
-								saveFloat("Graphic", "ao_cavity", App.ao.cavity.value);
-							drawDescription("Darkness of cracks, mortar and carvings.", m_colors[Color::Gray], 12);
-							drawSlider_m(float, "", App.ao.cavity_radius, "%.1f", "", ao_cavity_radius)
-								saveFloat("Graphic", "ao_cavity_radius", App.ao.cavity_radius.value);
-							drawDescription("Radius: wider picks up broader grooves (game px).", m_colors[Color::Gray], 12);
-						ImGui::EndDisabled();
-					}
-					if (ImGui::CollapsingHeader("Bounced Light")) {
-						drawCheckbox_m("Enable Bounced Light", App.gi.active, "Lit surfaces light their surroundings, tinted by their color.", gi)
-							saveBool("Graphic", "gi", App.gi.active);
-						ImGui::BeginDisabled(!App.gi.active);
-							drawSlider_m(float, "", App.gi.strength, "%.2f", "", gi_strength)
-								saveFloat("Graphic", "gi_strength", App.gi.strength.value);
-							drawDescription("Strength of the bounced light.", m_colors[Color::Gray], 12);
-							drawSlider_m(float, "", App.gi.reach, "%.1f", "", gi_reach)
-								saveFloat("Graphic", "gi_reach", App.gi.reach.value);
-							drawDescription("Reach, in light radii.", m_colors[Color::Gray], 12);
-						ImGui::EndDisabled();
-					}
-					if (ImGui::CollapsingHeader("Wet Floors")) {
-						drawCheckbox_m("Enable Wet Floors", App.wet.active, "Ground gets wet while it rains and reflects lights.", wet)
-							saveBool("Graphic", "wet", App.wet.active);
-						ImGui::BeginDisabled(!App.wet.active);
-							drawSlider_m(float, "", App.wet.darken, "%.2f", "", wet_darken)
-								saveFloat("Graphic", "wet_darken", App.wet.darken.value);
-							drawDescription("How much darker wet ground gets.", m_colors[Color::Gray], 12);
-							drawSlider_m(float, "", App.wet.reflections, "%.2f", "", wet_reflections)
-								saveFloat("Graphic", "wet_reflections", App.wet.reflections.value);
-							drawDescription("Brightness of light reflections.", m_colors[Color::Gray], 12);
-							drawSlider_m(float, "", App.wet.length, "%.2f", "", wet_length)
-								saveFloat("Graphic", "wet_length", App.wet.length.value);
-							drawDescription("Length of the reflection streaks.", m_colors[Color::Gray], 12);
-						ImGui::EndDisabled();
-					}
-					if (ImGui::CollapsingHeader("3D Depth")) {
-						drawCheckbox_m("3D Point Lights", App.depth.active, "Fake depth from sprite feet and wall bases: pools under lights, walls lit on the facing side, Light Shadows traced for every light.", depth)
-							saveBool("Graphic", "depth", App.depth.active);
-						ImGui::BeginDisabled(!App.depth.active);
-							drawSlider_m(float, "", App.depth.fog, "%.2f", "", depth_fog)
-								saveFloat("Graphic", "depth_fog", App.depth.fog.value);
-							drawDescription("Depth darkening: further away (up the screen) is darker.", m_colors[Color::Gray], 12);
-							drawCheckbox_m("Show Depth", App.depth.debug, "Debug view: floor grey, sprites orange, walls blue/green; brighter = higher, darker = further.", depth_debug);
-						ImGui::EndDisabled();
-					}
-				ImGui::EndDisabled();
-			ImGui::EndDisabled();
-			drawCheckbox_m("Animation Smoothing", App.anim_interp.active, "Blend unit animation frames into each other between game ticks.", anim_interp)
-				saveBool("Graphic", "anim_interp", App.anim_interp.active);
-			drawSeparator();
 			drawCheckbox_m("FXAA", App.fxaa.active, "Fast approximate anti-aliasing.", fxaa)
 				saveBool("Graphic", "fxaa", App.fxaa.active);
 			ImGui::BeginDisabled(!App.fxaa.active);
@@ -495,6 +348,182 @@ void Menu::draw()
 			}
 			drawDescription("Stretch viewport to window size.", m_colors[Color::Gray], 14);
 			childEnd();
+			tabEnd();
+		}
+		if (tabBegin("HD-2D", 5, &active_tab)) {
+			ImGui::BeginDisabled(!ISGLIDE3X());
+			drawCheckbox_m("HD-2D Effects", App.hd2d, "Master switch: everything on this tab off or back on at once, for a quick before/after.", hd2d)
+			{
+				applyHD2D();
+				saveBool("Graphic", "hd2d", App.hd2d);
+			}
+			ImGui::BeginDisabled(!App.hd2d);
+			childBegin("##hd1", true);
+				drawLabel("Image", m_colors[Color::Orange]);
+				if (ImGui::CollapsingHeader("Sprite Filter")) {
+					drawCheckbox_m("Sprite Filter", App.sprite_filter.active, "Edge-preserving denoise per sprite (floors strongest, UI untouched).", sprite_filter)
+						saveBool("Graphic", "sprite_filter", App.sprite_filter.active);
+					ImGui::BeginDisabled(!App.sprite_filter.active);
+						drawSlider_m(float, "", App.sprite_filter.strength, "%.3f", "", sprite_filter_strength)
+							saveFloat("Graphic", "sprite_filter_strength", App.sprite_filter.strength.value);
+						drawDescription("How much grit is smoothed away.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.sprite_filter.sigma, "%.3f", "", sprite_filter_sigma)
+							saveFloat("Graphic", "sprite_filter_sigma", App.sprite_filter.sigma.value);
+						drawDescription("Color difference treated as grit (higher = softer edges).", m_colors[Color::Gray], 12);
+						drawCheckbox_m("Steering Kernel", App.sprite_filter.steer, "Edge-direction aware smoothing: straight edges stay straight, grit between them is averaged (off: xBR).", sprite_filter_steer)
+							saveBool("Graphic", "sprite_filter_steer", App.sprite_filter.steer);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Temporal Anti-Aliasing")) {
+					drawCheckbox_m("Temporal Anti-Aliasing", App.taa.active, "Blends sub-pixel shifted frames over time: finer edges, no shimmer while scrolling.", taa)
+						saveBool("Graphic", "taa", App.taa.active);
+					ImGui::BeginDisabled(!App.taa.active);
+						drawSlider_m(float, "", App.taa.blend, "%.3f", "", taa_blend)
+							saveFloat("Graphic", "taa_blend", App.taa.blend.value);
+						drawDescription("Weight of each new frame (lower = smoother, more trailing).", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Animation Smoothing")) {
+					drawCheckbox_m("Animation Smoothing", App.anim_interp.active, "Blend unit animation frames into each other between game ticks.", anim_interp)
+						saveBool("Graphic", "anim_interp", App.anim_interp.active);
+				}
+			childSeparator("##hd2");
+				drawLabel("Lighting", m_colors[Color::Orange]);
+				if (ImGui::CollapsingHeader("Dynamic Lighting")) {
+					drawCheckbox_m("Dynamic Lighting", App.lighting.active, "Glowing effects (spells, fire, auras) light the scene.", lighting)
+						saveBool("Graphic", "lighting", App.lighting.active);
+					ImGui::BeginDisabled(!App.lighting.active);
+					drawSlider_m(float, "", App.lighting.intensity, "%.3f", "", lighting_intensity)
+						saveFloat("Graphic", "lighting_intensity", App.lighting.intensity.value);
+					drawDescription("Light strength.", m_colors[Color::Gray], 12);
+					drawSlider_m(float, "", App.lighting.radius, "%.3f", "", lighting_radius)
+						saveFloat("Graphic", "lighting_radius", App.lighting.radius.value);
+					drawDescription("How far light reaches.", m_colors[Color::Gray], 12);
+					drawSlider_m(float, "", App.lighting.darkness, "%.3f", "", lighting_darkness)
+						saveFloat("Graphic", "lighting_darkness", App.lighting.darkness.value);
+					drawDescription("Darkens the scene so lights stand out.", m_colors[Color::Gray], 12);
+					drawSlider_m(float, "", App.lighting.smoothing, "%.3f", "", lighting_smoothing)
+						saveFloat("Graphic", "lighting_smoothing", App.lighting.smoothing.value);
+					drawDescription("Calms light flicker (higher = slower to react).", m_colors[Color::Gray], 12);
+					drawSlider_m(float, "", App.lighting.effects, "%.2f", "", lighting_effects)
+						saveFloat("Graphic", "lighting_effects", App.lighting.effects.value);
+					drawDescription("Brightness of spells and glowing effects.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				ImGui::BeginDisabled(!App.lighting.active);
+				if (ImGui::CollapsingHeader("Surface Relief")) {
+					drawSlider_m(float, "", App.lighting.relief, "%.2f", "", lighting_relief)
+						saveFloat("Graphic", "lighting_relief", App.lighting.relief.value);
+					drawDescription("Floors: bumps catch the light.", m_colors[Color::Gray], 12);
+					drawSlider_m(float, "", App.lighting.relief_objects, "%.2f", "", lighting_relief_objects)
+						saveFloat("Graphic", "lighting_relief_objects", App.lighting.relief_objects.value);
+					drawDescription("Walls and characters: bumps catch the light.", m_colors[Color::Gray], 12);
+				}
+				if (ImGui::CollapsingHeader("Light Shadows")) {
+					drawCheckbox_m("Light Shadows", App.shadows.active, "Characters and objects cast soft shadows from nearby lights.", shadows)
+						saveBool("Graphic", "shadows", App.shadows.active);
+					ImGui::BeginDisabled(!App.shadows.active);
+						drawSlider_m(float, "", App.shadows.strength, "%.3f", "", shadows_strength)
+							saveFloat("Graphic", "shadows_strength", App.shadows.strength.value);
+						drawDescription("How dark shadows are.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.shadows.softness, "%.1f", "", shadows_softness)
+							saveFloat("Graphic", "shadows_softness", App.shadows.softness.value);
+						drawDescription("Light size: softer shadow edges.", m_colors[Color::Gray], 12);
+						ImGui::BeginDisabled(App.depth.active); // 3D: lights know their height, rays their length
+							drawSlider_m(float, "", App.shadows.height, "%.0f", "", shadows_height)
+								saveFloat("Graphic", "shadows_height", App.shadows.height.value);
+							drawDescription("Light height: lower = longer shadows (not with 3D).", m_colors[Color::Gray], 12);
+							drawSlider_m(float, "", App.shadows.length, "%.2f", "", shadows_length)
+								saveFloat("Graphic", "shadows_length", App.shadows.length.value);
+							drawDescription("Longest shadow, in body heights (not with 3D).", m_colors[Color::Gray], 12);
+						ImGui::EndDisabled();
+						ImGui::BeginDisabled(!App.depth.active);
+							drawSlider_m(float, "", App.depth.lights, "%.0f", "", depth_shadow_lights)
+								saveFloat("Graphic", "depth_shadow_lights", App.depth.lights.value);
+							drawDescription("3D: how many of the strongest lights cast shadows.", m_colors[Color::Gray], 12);
+							drawSlider_m(float, "", App.depth.thickness, "%.0f", "", depth_thickness)
+								saveFloat("Graphic", "depth_thickness", App.depth.thickness.value);
+							drawDescription("3D: sprite thickness (walls 3x), game px.", m_colors[Color::Gray], 12);
+						ImGui::EndDisabled();
+						drawSlider_m(float, "", App.shadows.reach, "%.2f", "", shadows_reach)
+							saveFloat("Graphic", "shadows_reach", App.shadows.reach.value);
+						drawDescription("How far from a light shadows show, in light radii.", m_colors[Color::Gray], 12);
+						drawCheckbox_m("Hide D2 Shadows", App.shadows.hide_d2, "Turn off the game's own skewed sprite shadows.", shadows_hide_d2)
+							saveBool("Graphic", "shadows_hide_d2", App.shadows.hide_d2);
+						drawSlider_m(float, "", App.shadows.contact, "%.2f", "", shadows_contact)
+							saveFloat("Graphic", "shadows_contact", App.shadows.contact.value);
+						drawDescription("Soft shadow right under characters' feet.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Ambient Occlusion")) {
+					drawCheckbox_m("Enable AO", App.ao.active, "Shading under walls and props, and in cracks.", ao)
+						saveBool("Graphic", "ao", App.ao.active);
+					ImGui::BeginDisabled(!App.ao.active);
+						drawSlider_m(float, "", App.ao.strength, "%.2f", "", ao_strength)
+							saveFloat("Graphic", "ao_strength", App.ao.strength.value);
+						drawDescription("Overall strength.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.ao.blur, "%.1f", "", ao_blur)
+							saveFloat("Graphic", "ao_blur", App.ao.blur.value);
+						drawDescription("Blur: softens contact edges and cracks (game px).", m_colors[Color::Gray], 12);
+						drawSeparator();
+						drawLabel("Contact Shading", m_colors[Color::Orange]);
+						drawSlider_m(float, "", App.ao.contact, "%.2f", "", ao_contact)
+							saveFloat("Graphic", "ao_contact", App.ao.contact.value);
+						drawDescription("Darkness on the floor at the base of walls and props.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.ao.contact_length, "%.0f", "", ao_contact_length)
+							saveFloat("Graphic", "ao_contact_length", App.ao.contact_length.value);
+						drawDescription("Length: how far it reaches onto the floor (game px).", m_colors[Color::Gray], 12);
+						drawSeparator();
+						drawLabel("Cavity Shading", m_colors[Color::Orange]);
+						drawSlider_m(float, "", App.ao.cavity, "%.2f", "", ao_cavity)
+							saveFloat("Graphic", "ao_cavity", App.ao.cavity.value);
+						drawDescription("Darkness of cracks, mortar and carvings.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.ao.cavity_radius, "%.1f", "", ao_cavity_radius)
+							saveFloat("Graphic", "ao_cavity_radius", App.ao.cavity_radius.value);
+						drawDescription("Radius: wider picks up broader grooves (game px).", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Bounced Light")) {
+					drawCheckbox_m("Enable Bounced Light", App.gi.active, "Lit surfaces light their surroundings, tinted by their color.", gi)
+						saveBool("Graphic", "gi", App.gi.active);
+					ImGui::BeginDisabled(!App.gi.active);
+						drawSlider_m(float, "", App.gi.strength, "%.2f", "", gi_strength)
+							saveFloat("Graphic", "gi_strength", App.gi.strength.value);
+						drawDescription("Strength of the bounced light.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.gi.reach, "%.1f", "", gi_reach)
+							saveFloat("Graphic", "gi_reach", App.gi.reach.value);
+						drawDescription("Reach, in light radii.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Wet Floors")) {
+					drawCheckbox_m("Enable Wet Floors", App.wet.active, "Ground gets wet while it rains and reflects lights.", wet)
+						saveBool("Graphic", "wet", App.wet.active);
+					ImGui::BeginDisabled(!App.wet.active);
+						drawSlider_m(float, "", App.wet.darken, "%.2f", "", wet_darken)
+							saveFloat("Graphic", "wet_darken", App.wet.darken.value);
+						drawDescription("How much darker wet ground gets.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.wet.reflections, "%.2f", "", wet_reflections)
+							saveFloat("Graphic", "wet_reflections", App.wet.reflections.value);
+						drawDescription("Brightness of light reflections.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.wet.length, "%.2f", "", wet_length)
+							saveFloat("Graphic", "wet_length", App.wet.length.value);
+						drawDescription("Length of the reflection streaks.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("3D Depth")) {
+					drawCheckbox_m("3D Point Lights", App.depth.active, "Fake depth from sprite feet and wall bases: pools under lights, walls lit on the facing side, Light Shadows traced for every light.", depth)
+						saveBool("Graphic", "depth", App.depth.active);
+					ImGui::BeginDisabled(!App.depth.active);
+						drawSlider_m(float, "", App.depth.fog, "%.2f", "", depth_fog)
+							saveFloat("Graphic", "depth_fog", App.depth.fog.value);
+						drawDescription("Depth darkening: further away (up the screen) is darker.", m_colors[Color::Gray], 12);
+						drawCheckbox_m("Show Depth", App.depth.debug, "Debug view: floor grey, sprites orange, walls blue/green; brighter = higher, darker = further.", depth_debug);
+					ImGui::EndDisabled();
+				}
+				ImGui::EndDisabled();
+			childEnd();
+			ImGui::EndDisabled();
+			ImGui::EndDisabled();
 			tabEnd();
 		}
 		if (tabBegin("Features", 2, &active_tab)) {

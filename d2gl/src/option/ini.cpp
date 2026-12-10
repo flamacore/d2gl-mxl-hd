@@ -118,7 +118,7 @@ bool saveString(LPCSTR section, LPCSTR key, const std::string& val)
 
 void saveIni()
 {
-	char buf[3400] = { 0 };
+	static char buf[8192] = { 0 }; // the Graphic section alone formats to ~3.3 KB; sprintf_s aborts on overflow
 	std::ofstream out_file;
 	out_file.open(App.ini_file);
 
@@ -196,6 +196,8 @@ void saveIni()
 		"sprite_filter_strength=%.3f\n"
 		"sprite_filter_sigma=%.3f\n"
 		"sprite_filter_steer=%s\n\n"
+		"; hd2d: master switch of the HD-2D tab (false parks all of it, settings kept).\n"
+		"hd2d=%s\n"
 		"taa=%s\n"
 		"taa_blend=%.3f\n\n"
 		"; Dynamic lighting: glowing effects (spells, fire, auras) light the scene (glide only).\n"
@@ -209,8 +211,9 @@ void saveIni()
 		"lighting_smoothing=%.3f\n"
 		"; effects: 0.1-1, brightness of spells and other glowing effects (sprite and the light they cast).\n"
 		"lighting_effects=%.2f\n"
-		"; relief: 0-3, bumps on floors and walls under point lights (normals derived from tile brightness).\n"
+		"; relief: 0-3, bumps on floors under point lights (normals derived from tile brightness); relief_objects: walls and characters.\n"
 		"lighting_relief=%.2f\n"
+		"lighting_relief_objects=%.2f\n"
 		"; Ambient occlusion (needs lighting): contact shading below walls and props, cavity shading in cracks.\n"
 		"; strength/contact/cavity: 0-1, contact_length: 4-48 game px, cavity_radius: 1-6 game px, blur: 0-4 game px.\n"
 		"ao=%s\n"
@@ -272,6 +275,7 @@ void saveIni()
 		App.sprite_filter.strength.value,
 		App.sprite_filter.sigma.value,
 		boolString(App.sprite_filter.steer),
+		boolString(App.hd2d),
 		boolString(App.taa.active),
 		App.taa.blend.value,
 		boolString(App.lighting.active),
@@ -281,6 +285,7 @@ void saveIni()
 		App.lighting.smoothing.value,
 		App.lighting.effects.value,
 		App.lighting.relief.value,
+		App.lighting.relief_objects.value,
 		boolString(App.ao.active),
 		App.ao.strength.value,
 		App.ao.contact.value,
@@ -446,6 +451,7 @@ void loadIni()
 		App.sprite_filter.sigma.value = getFloat("Graphic", "sprite_filter_sigma", App.sprite_filter.sigma);
 		App.sprite_filter.steer = getBool("Graphic", "sprite_filter_steer", App.sprite_filter.steer);
 		App.taa.active = getBool("Graphic", "taa", App.taa.active);
+		App.hd2d = getBool("Graphic", "hd2d", App.hd2d);
 		App.taa.blend.value = getFloat("Graphic", "taa_blend", App.taa.blend);
 
 		App.lighting.active = getBool("Graphic", "lighting", App.lighting.active);
@@ -455,6 +461,7 @@ void loadIni()
 		App.lighting.smoothing.value = getFloat("Graphic", "lighting_smoothing", App.lighting.smoothing);
 		App.lighting.effects.value = getFloat("Graphic", "lighting_effects", App.lighting.effects);
 		App.lighting.relief.value = getFloat("Graphic", "lighting_relief", App.lighting.relief);
+		App.lighting.relief_objects.value = getFloat("Graphic", "lighting_relief_objects", App.lighting.relief_objects);
 		App.ao.active = getBool("Graphic", "ao", App.ao.active);
 		App.ao.strength.value = getFloat("Graphic", "ao_strength", App.ao.strength);
 		App.ao.contact.value = getFloat("Graphic", "ao_contact", App.ao.contact);
@@ -546,6 +553,7 @@ void loadIni()
 	}
 
 	saveIni();
+	applyHD2D(); // after saveIni: parked effects must not be written out as off
 }
 
 }
