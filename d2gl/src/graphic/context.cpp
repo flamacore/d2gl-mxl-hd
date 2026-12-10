@@ -711,6 +711,9 @@ void Context::renderThread(void* context)
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Origin", { pl.origin, 0.0f, 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Depth2", { App.shadows.softness.value, App.shadows.reach.value * App.shadows.reach.value, App.depth.fog.value, App.lighting.relief_objects.value });
 					ctx->m_lighting_pipeline->setUniform1i("u_DepthDebug", App.depth.active && App.depth.debug ? 1 : 0);
+					static const auto fog_t0 = std::chrono::steady_clock::now(); // the mist drifts in real time
+					const float fog_t = std::chrono::duration<float>(std::chrono::steady_clock::now() - fog_t0).count();
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Fog", { App.fog.active ? App.fog.density.value : 0.0f, App.fog.height.value, fog_t, App.fog.start.value });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Wet", { App.wet.active ? ctx->m_wetness : 0.0f, App.wet.darken.value, App.wet.reflections.value, App.wet.length.value });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_ShadowParams", { (float)shadowed, App.shadows.strength.value, App.shadows.reach.value, App.lighting.relief.value });
 					ctx->m_lighting_pipeline->setUniform1i("u_LightCount", pl.count);

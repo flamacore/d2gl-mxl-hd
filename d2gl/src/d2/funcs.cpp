@@ -420,7 +420,7 @@ bool __stdcall drawGroundTileHooked(TileContext* tile, GFXLight* light, int x, i
 	}
 
 	const auto offset = modules::MotionPrediction::Instance().getGlobalOffset();
-	App.game.draw_class = 2;
+	App.game.draw_class = tile && tile->dwOrientation == 15 ? 7 : 2; // DT1 orientation 15: roof (a floor up high)
 	const bool ret = drawGroundTile(tile, light, x - offset.x, y - offset.y, world_x, world_y, alpha, screen_panels, tile_data);
 	App.game.draw_class = 1;
 	return ret;

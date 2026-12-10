@@ -510,6 +510,21 @@ void Menu::draw()
 						drawDescription("Length of the reflection streaks.", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
+				if (ImGui::CollapsingHeader("Ground Mist")) {
+					drawCheckbox_m("Enable Ground Mist", App.fog.active, "A low, drifting cloud layer at the far edges; characters, walls and spells stick out of it.", fog)
+						saveBool("Graphic", "fog", App.fog.active);
+					ImGui::BeginDisabled(!App.fog.active);
+						drawSlider_m(float, "", App.fog.density, "%.2f", "", fog_density)
+							saveFloat("Graphic", "fog_density", App.fog.density.value);
+						drawDescription("Thickness of the mist.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.fog.height, "%.0f", "", fog_height)
+							saveFloat("Graphic", "fog_height", App.fog.height.value);
+						drawDescription("Height of the layer (game px): taller buries more of a character.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.fog.start, "%.2f", "", fog_start)
+							saveFloat("Graphic", "fog_start", App.fog.start.value);
+						drawDescription("Where it starts: lower reaches closer to the middle of the screen.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
 				if (ImGui::CollapsingHeader("3D Depth")) {
 					drawCheckbox_m("3D Point Lights", App.depth.active, "Fake depth from sprite feet and wall bases: pools under lights, walls lit on the facing side, Light Shadows traced for every light.", depth)
 						saveBool("Graphic", "depth", App.depth.active);

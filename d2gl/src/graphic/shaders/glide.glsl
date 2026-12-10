@@ -345,7 +345,8 @@ void main()
 		FragColor = v_Color2;
 	else
 	{
-		int cls = min((v_TexIds.y >> 8) & 7, 4);
+		int cls = (v_TexIds.y >> 8) & 7;
+		cls = cls == 7 ? 2 : min(cls, 4); // 7: roof, filtered as a floor
 		bool ckey = v_Flags.x == 1u;
 		vec4 color;
 
@@ -416,6 +417,9 @@ void main()
 	// white highlights are unsaturated and don't count. Solid fills (rain lines) never emit.
 	float emit = 0.0;
 	int cls_e = (v_TexIds.y >> 8) & 7;
+	bool roof = cls_e == 7;
+	if (roof)
+		cls_e = 2;
 	if (cls_e > 0 && cls_e != 5 && v_Flags.y != 1u) { // 5: weather (rain, splashes) never lights anything
 		if (blend == 2)
 			emit = (1.0 / EFFECT_SPRITE) * (cls_e == 6 ? smoothstep(0.35, 0.75, raw_mx) : 1.0); // light follows the slider only; big spells are tamed in PointLights
@@ -429,7 +433,7 @@ void main()
 	// shading on the floor below), 0 glowing effects. Faint additive pixels (big soft aura glows) leave the floor under
 	// them a floor, or their whole box shows.
 	bool glow = blend == 2 && max(FragColor.r, max(FragColor.g, FragColor.b)) > 0.15;
-	float surface = (cls_e == 1 && blend == 0) ? 0.2 : ((cls_e == 1 || glow) ? 0.0 : (cls_e == 3 ? 0.5 : 1.0));
+	float surface = (cls_e == 1 && blend == 0) ? 0.2 : ((cls_e == 1 || glow) ? 0.0 : (cls_e == 3 ? 0.5 : (roof ? 0.9 : 1.0))); // roofs: floor, but no ground mist
 	FragColorEmit = vec4(FragColor.rgb * emit, surface);
 	// Height above the ground line and the surface kind: 0 floor, 1 upright card (units, props, pillars), 2/3 left/right
 	// wall. Only opaque draws write it (the blend state keeps it for the rest), with the art's alpha.

@@ -195,6 +195,13 @@ struct D2GLApp {
 		bool debug = false; // show the height buffer
 	} depth;
 
+	struct { // ground mist: a ray-marched cloud layer at the far edges; anything taller than it sticks out
+		bool active = true;
+		Range<float> density = { 0.6f, 0.0f, 2.0f };
+		Range<float> height = { 36.0f, 8.0f, 96.0f }; // layer thickness, game px
+		Range<float> start = { 0.55f, 0.0f, 1.0f };   // where it begins: 0 screen center, 1 the far edge
+	} fog;
+
 	struct {
 		bool active = true;
 		bool hide_d2 = true; // drop D2's skewed sprite shadows while light shadows are on

@@ -238,6 +238,11 @@ void saveIni()
 		"depth_shadow_lights=%.0f\n"
 		"depth_thickness=%.0f\n"
 		"depth_fog=%.2f\n"
+		"; Ground mist at the far edges. fog_density: 0-2, fog_height: 8-96 game px, fog_start: 0-1 (screen center to far edge).\n"
+		"fog=%s\n"
+		"fog_density=%.2f\n"
+		"fog_height=%.0f\n"
+		"fog_start=%.2f\n"
 		"; Shadows from the strongest lights. softness: light size in game px, height: light height in game px.\n"
 		"shadows=%s\n"
 		"shadows_strength=%.3f\n"
@@ -304,6 +309,10 @@ void saveIni()
 		App.depth.lights.value,
 		App.depth.thickness.value,
 		App.depth.fog.value,
+		boolString(App.fog.active),
+		App.fog.density.value,
+		App.fog.height.value,
+		App.fog.start.value,
 		boolString(App.shadows.active),
 		App.shadows.strength.value,
 		App.shadows.softness.value,
@@ -478,6 +487,10 @@ void loadIni()
 		App.wet.length.value = getFloat("Graphic", "wet_length", App.wet.length);
 		App.depth.active = getBool("Graphic", "depth", App.depth.active);
 		App.depth.fog.value = getFloat("Graphic", "depth_fog", App.depth.fog);
+		App.fog.active = getBool("Graphic", "fog", App.fog.active);
+		App.fog.density.value = getFloat("Graphic", "fog_density", App.fog.density);
+		App.fog.height.value = getFloat("Graphic", "fog_height", App.fog.height);
+		App.fog.start.value = getFloat("Graphic", "fog_start", App.fog.start);
 		App.depth.lights.value = getFloat("Graphic", "depth_shadow_lights", App.depth.lights);
 		App.depth.thickness.value = getFloat("Graphic", "depth_thickness", App.depth.thickness);
 		App.shadows.active = getBool("Graphic", "shadows", App.shadows.active);

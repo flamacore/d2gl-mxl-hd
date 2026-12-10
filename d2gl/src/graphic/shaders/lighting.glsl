@@ -49,6 +49,7 @@ uniform sampler2D u_HeightTexture;  // x: height above the ground (game px), y: 
 uniform vec4 u_Depth;               // x: 3D lighting on, y: traced shadow strength (0 off), z: occluder thickness, w: shadowed lights
 uniform vec4 u_Depth2;              // x: light size (game px, soft shadows), y: shadow reach^2 (light radii), z: depth darkening, w: relief of walls and characters
 uniform int u_DepthDebug;
+uniform vec4 u_Fog;                 // ground mist: x density (0 off), y layer height (game px), z time (s), w start (0 center, 1 far edge)
 
 in vec2 v_TexCoord;
 
@@ -105,6 +106,41 @@ float traceShadow(vec3 P, vec3 L3, float jitter, vec2 px)
 			break;
 	}
 	return occ;
+}
+
+// Ground mist: 3D value noise, a few octaves, in world game px.
+float hash3(vec3 p)
+{
+	p = fract(p * 0.3183099 + 0.1) * 17.0;
+	return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+
+float vnoise(vec3 x)
+{
+	vec3 i = floor(x), f = fract(x);
+	f = f * f * (3.0 - 2.0 * f);
+	const vec2 e = vec2(1.0, 0.0);
+	return mix(mix(mix(hash3(i), hash3(i + e.xyy), f.x), mix(hash3(i + e.yxy), hash3(i + e.xxy), f.x), f.y),
+		mix(mix(hash3(i + e.yyx), hash3(i + e.xyx), f.x), mix(hash3(i + e.yxx), hash3(i + e.xxx), f.x), f.y), f.z);
+}
+
+// Mist density at screen-space world point Q (worldPos of the current view) offset to the world by o.
+float mistDensity(vec3 Q, vec3 o)
+{
+	float H = u_Fog.y, t = u_Fog.z;
+	// mostly at the far edge (up the screen), some at the sides, little near the camera
+	float zr = (Q.z - u_GameSize.y) / u_GameSize.y;
+	float xr = (Q.x - 0.5 * u_GameSize.x) / (0.5 * u_GameSize.x);
+	float r = length(vec2(xr * 0.75, zr > 0.0 ? zr : zr * 0.6));
+	float mask = smoothstep(u_Fog.w, u_Fog.w + 0.45, r);
+	if (mask <= 0.0)
+		return 0.0;
+	vec3 q = (Q + o) * vec3(1.0, 1.6, 1.0) / 80.0 + vec3(0.08, 0.015, 0.045) * t; // billows ~80 px, slow drift
+	float n = 0.55 * vnoise(q) + 0.3 * vnoise(q * 2.03 + 7.1) + 0.15 * vnoise(q * 4.1 - 3.7 + vec3(0.0, 0.03 * t, 0.0));
+	float bank = smoothstep(0.25, 0.65, vnoise(q * vec3(0.3, 0.0, 0.3) + 11.3)); // banks and clear stretches, not even dots
+	float y = Q.y / H;
+	// puffs with gaps between them; the tops erode into rounded billows
+	return mask * bank * smoothstep(0.3, 0.68, n - 0.3 * y) * (1.0 - smoothstep(0.55, 1.0, y));
 }
 
 void main()
@@ -181,7 +217,13 @@ void main()
 	if (kind == 1) { N = vec3(0.0, 0.4472, -0.8944); B = vec3(0.0, 0.8944, 0.4472); }
 	else if (kind == 2) { N = vec3(0.7071, 0.0, -0.7071); T = vec3(0.7071, 0.0, 0.7071); B = vec3(0.0, 1.0, 0.0); }
 	else if (kind == 3) { N = vec3(-0.7071, 0.0, -0.7071); T = vec3(0.7071, 0.0, -0.7071); B = vec3(0.0, 1.0, 0.0); }
+	vec3 N0 = N; // unbumped
 	N = normalize(N * n.z + T * n.x + B * n.y); // relief bumps in the surface's own frame
+	// Walls and characters: their soft (wrapped) shading barely moves with the normal, so their bumps get a term of
+	// their own: how much more (or less) a bump faces each light than the flat surface, with real gain. It also shapes
+	// the game's own lighting on them, which is most of their brightness.
+	bool obj_relief = relief > 0.0 && surface < 0.75;
+	float bump_sum = 0.0, bump_w = 0.0;
 	// Per-pixel noise for the shadow rays, anchored to the world: it scrolls with the ground instead of crawling over it.
 	vec2 rs = vec2(textureSize(u_HeightTexture, 0)) * px; // render px per game px
 	vec2 wq = floor(gl_FragCoord.xy - floor(u_Origin.xy * rs + 0.5));
@@ -219,8 +261,10 @@ void main()
 		float f = u_LightPos[i].w * a * a / (1.0 + 6.0 * x);
 		float o = i < int(u_ShadowParams.x) ? (i < 4 ? occ[i] : (i < 8 ? occ2[i - 4] : occ3[i - 8])) * u_LightColor[i].w : 0.0;
 		float shade;
+		float bump = 0.0;
 		if (u_Depth.x > 0.0) {
 			vec3 ldir = normalize(L3 - P);
+			bump = dot(N, ldir) - dot(N0, ldir);
 			if (kind == 0)
 				shade = clamp(dot(N, ldir) / max(ldir.y, 0.2), 0.0, 2.5); // vs. flat ground: average brightness kept
 			else if (kind == 1)
@@ -235,6 +279,14 @@ void main()
 			// Light ~48 game px up; screen y on the ground covers twice the distance (isometric).
 			vec3 ld = normalize(vec3((u_LightPos[i].xy - p) * vec2(1.0, 2.0), 48.0));
 			shade = clamp(dot(n, ld) / (n.z * max(ld.z, 0.2)), 0.0, 2.5); // vs. flat ground: average brightness kept
+			bump = dot(n, ld) - ld.z;
+		}
+		if (obj_relief) {
+			if (u_Depth.x <= 0.0)
+				shade = 1.0;
+			shade *= clamp(1.0 + 3.0 * bump, 0.15, 2.5);
+			bump_sum += bump * f;
+			bump_w += f;
 		}
 		// Relief shadows: march the brightness height toward the light; bumps shadow the cracks behind them, long
 		// when the light is low (far), none right under it. Height: up to 4 game px per relief unit.
@@ -291,11 +343,42 @@ void main()
 		contact = max(contact, u_Blobs[i].w * r * (2.0 - r)); // full under the feet, fading out softly
 	}
 	vec3 base = mix(dark, scene, emitter) * (1.0 - max(u_ShadowParams.y * blocked, contact * u_BlobStrength * receiver) * (1.0 - emitter));
+	if (obj_relief && bump_w > 0.0) // the game's own light comes from about the same lights: bumps shape it too
+		base *= clamp(1.0 + 2.0 * (bump_sum / bump_w) * min(bump_w * 4.0, 1.0), 0.5, 1.6);
 	// wet ground: darker, but light pools keep more (sheen)
 	vec3 color = (base * (1.0 - wet * u_Wet.y) + lit * (1.0 - wet * u_Wet.y * 0.5)) * (1.0 - ao);
 	color += refl * wet * u_Wet.z * 1.5; // the water reflects the light itself, not the ground's color
 	if (u_Depth.x > 0.0) // depth darkening: the far half of the screen fades toward black (lights keep some)
 		color *= 1.0 - u_Depth2.z * smoothstep(0.0, 1.0, far) * (1.0 - 0.5 * emitter);
+
+	// Ground mist: march the view ray from the top of the layer down to this pixel's surface. The ray stays on this
+	// pixel, so a point at height y lies at worldPos(p, y): floors look through the whole layer, a character's legs
+	// through part of it, anything above the layer through none. Lit by the nearby lights (they glow in it) over an
+	// ambient taken from the surroundings and the darkness setting; brighter toward the tops.
+	// Only the ground (not roofs, tagged 0.9) and things with a known height.
+	if (u_Fog.x > 0.0 && hk.x < u_Fog.y && (surface > 0.95 || hk.y > 0.5)) {
+		const int STEPS = 8;
+		float H = u_Fog.y;
+		float dy = (H - hk.x) / float(STEPS);
+		float ds = dy * 2.236; // path length per step: the ray rises 1 per sqrt(5)
+		vec3 o = vec3(-u_Origin.x, 0.0, -2.0 * u_Origin.y); // screen -> world anchored
+		vec3 env = textureLod(u_AlbedoTexture, v_TexCoord, u_GI.y + 1.0).rgb;
+		vec3 amb = mix(vec3(dot(env, vec3(0.3, 0.59, 0.11))), env, 0.35) * 1.5 * (1.0 - min(d * 0.4, 0.85));
+		vec3 glow = light * (u_Lighting.x * 0.45);
+		float T = 1.0;
+		vec3 acc = vec3(0.0);
+		for (int k = 0; k < STEPS; k++) {
+			float y = H - (float(k) + jitter) * dy;
+			float sigma = 0.03 * u_Fog.x * mistDensity(worldPos(p, y), o);
+			if (sigma <= 0.0)
+				continue;
+			float a = 1.0 - exp(-sigma * ds);
+			acc += T * a * (amb * (0.6 + 0.4 * y / H) + glow);
+			T *= 1.0 - a;
+		}
+		float keep = 1.0 - emitter; // spells shine through
+		color = mix(color, color * T + acc, keep);
+	}
 	FragColor = vec4(color, 1.0);
 }
 
