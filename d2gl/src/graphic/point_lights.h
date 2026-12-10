@@ -15,12 +15,14 @@ namespace d2gl {
 struct PointLights {
 	static constexpr int MAX = 48;
 	static constexpr int GROUP = 8; // big blobs split into lights every GROUP cells (fire walls, bolts)
+	static constexpr int SHADOW_MAX = 12; // lights casting shadows (one shadow mask channel each)
 
 	struct Light {
 		glm::vec2 pos;
 		glm::vec3 color, t_color;
 		float strength = 0.0f, t_strength = 0.0f;
 		float radius = 0.0f, t_radius = 0.0f;
+		float shadow = 0.0f; // shadow fade (0: no shadow slot)
 	};
 
 	GLuint pbo[2] = { 0, 0 };
@@ -33,6 +35,7 @@ struct PointLights {
 	glm::vec4 u_pos[MAX];   // xy pos, z radius, w strength
 	glm::vec4 u_color[MAX];
 	int count = 0;
+	int shadowed = 0; // the first `shadowed` lights cast shadows; u_color.w is their fade
 
 	// Call with the emission texture bound on the active unit (mips generated).
 	void update(int level, glm::vec2 game_size, glm::vec2 shift, float smoothing, float radius_bias)
@@ -88,10 +91,44 @@ struct PointLights {
 		std::sort(lights.begin(), lights.end(), [](const Light& x, const Light& y) { return x.strength > y.strength; });
 		if (lights.size() > MAX * 2)
 			lights.resize(MAX * 2);
-		count = (int)std::min(lights.size(), (size_t)MAX);
-		for (int i = 0; i < count; i++) {
-			u_pos[i] = { lights[i].pos, lights[i].radius, lights[i].strength };
-			u_color[i] = { lights[i].color, 0.0f };
+
+		// Shadow slots are sticky: a light keeps its shadow unless clearly outranked (flames of similar strength
+		// flicker past each other every frame), and shadows fade in and out instead of popping.
+		std::vector<int> rank(lights.size());
+		for (size_t i = 0; i < rank.size(); i++)
+			rank[i] = (int)i;
+		std::stable_sort(rank.begin(), rank.end(), [&](int x, int y) {
+			return lights[x].strength * (lights[x].shadow > 0.0f ? 1.5f : 1.0f) > lights[y].strength * (lights[y].shadow > 0.0f ? 1.5f : 1.0f);
+		});
+		std::vector<bool> want(lights.size(), false);
+		for (size_t r = 0; r < rank.size() && r < (size_t)SHADOW_MAX; r++)
+			want[rank[r]] = lights[rank[r]].strength > 0.05f;
+		int holders = 0;
+		for (auto& l : lights)
+			holders += l.shadow > 0.0f;
+		const float fade = dt / 0.3f;
+		for (int r : rank) {
+			auto& l = lights[r];
+			if (l.shadow > 0.0f)
+				l.shadow = glm::clamp(l.shadow + (want[r] ? fade : -fade), 0.0f, 1.0f);
+			else if (want[r] && holders < SHADOW_MAX) {
+				l.shadow = std::min(fade, 1.0f); // a slot freed up
+				holders++;
+			}
+		}
+
+		// Output: shadow holders first (the shadow masks follow light order), then the rest by strength.
+		count = 0;
+		for (int pass = 0; pass < 2; pass++) {
+			for (auto& l : lights) {
+				if ((l.shadow > 0.0f) != (pass == 0) || count == MAX)
+					continue;
+				u_pos[count] = { l.pos, l.radius, l.strength };
+				u_color[count] = { l.color, pass == 0 ? l.shadow : 0.0f };
+				count++;
+			}
+			if (pass == 0)
+				shadowed = count;
 		}
 	}
 

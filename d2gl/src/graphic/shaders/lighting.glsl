@@ -31,9 +31,10 @@ uniform vec4 u_Lighting; // x: intensity, y: radius, z: darkness
 uniform vec4 u_GameSize;
 uniform int u_LightCount;
 uniform vec4 u_LightPos[48];   // xy: game px (y up), z: radius, w: strength
-uniform vec4 u_LightColor[48];
+uniform vec4 u_LightColor[48];      // w: shadow fade of the first u_ShadowParams.x lights
 uniform sampler2D u_ShadowTexture;  // rgba: occlusion of lights 0..3
 uniform sampler2D u_ShadowTexture2; // rgba: occlusion of lights 4..7
+uniform sampler2D u_ShadowTexture3; // rgba: occlusion of lights 8..11
 uniform vec4 u_ShadowParams;        // x: shadowed light count, y: strength, z: reach (light radii), w: relief
 uniform int u_BlobCount;
 uniform float u_BlobStrength;
@@ -63,6 +64,7 @@ void main()
 	float receiver = texture(u_EmissionTexture, v_TexCoord).a;
 	vec4 occ = min(texture(u_ShadowTexture, v_TexCoord), 1.0) * receiver;
 	vec4 occ2 = min(texture(u_ShadowTexture2, v_TexCoord), 1.0) * receiver;
+	vec4 occ3 = min(texture(u_ShadowTexture3, v_TexCoord), 1.0) * receiver;
 	receiver = step(0.75, receiver); // walls (0.5) take relief but no shadows
 
 	// Surface normal from the brightness slope (floors and walls only).
@@ -85,7 +87,7 @@ void main()
 		float x = dot(d, d) / (u_LightPos[i].z * u_LightPos[i].z);
 		float a = max(1.0 - x, 0.0);
 		float f = u_LightPos[i].w * a * a / (1.0 + 6.0 * x);
-		float o = i < int(u_ShadowParams.x) ? (i < 4 ? occ[i] : occ2[i - 4]) : 0.0;
+		float o = i < int(u_ShadowParams.x) ? (i < 4 ? occ[i] : (i < 8 ? occ2[i - 4] : occ3[i - 8])) * u_LightColor[i].w : 0.0;
 		// Relief: slopes facing the light brighten, slopes facing away darken (flat ground unchanged).
 		// Light ~48 game px up; screen y on the ground covers twice the distance (isometric).
 		vec3 ld = normalize(vec3((u_LightPos[i].xy - p) * vec2(1.0, 2.0), 48.0));

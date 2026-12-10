@@ -312,6 +312,7 @@ Context::Context()
 			{ BindingType::FBTexture, "u_EmissionTexture", TEXTURE_SLOT_EMISSION, &m_game_framebuffer, 5 },
 			{ BindingType::FBTexture, "u_ShadowTexture", TEXTURE_SLOT_SHADOW, &m_shadow_framebuffer, 0 },
 			{ BindingType::FBTexture, "u_ShadowTexture2", TEXTURE_SLOT_SHADOW2, &m_shadow_framebuffer, 1 },
+			{ BindingType::FBTexture, "u_ShadowTexture3", TEXTURE_SLOT_SHADOW3, &m_shadow_framebuffer, 2 },
 		};
 		m_lighting_pipeline = Context::createPipeline(lighting_pipeline_ci);
 		m_lighting_pipeline->setUniformMat4f("u_MVP", glm::ortho(-1.0f, 1.0f, -1.0f, 1.0f));
@@ -539,13 +540,14 @@ void Context::renderThread(void* context)
 					// the light (projective, from its foot point and the light height), from SHADOW_SAMPLES points on
 					// the light's disk: hard at the feet, soft further out. One channel per light, additive coverage.
 					// Wall footprints (flags.w 20/21) are extruded away from the light to infinity: walls block light and cast.
-					// ponytail: 8 shadowed lights (two RGBA8 masks), characters and walls don't receive.
+					// ponytail: 12 shadowed lights (three RGBA8 masks, sticky slots chosen in PointLights), characters
+					// and walls don't receive.
 					constexpr int SHADOW_SAMPLES = 12;
-					const int shadowed = (App.shadows.active && command->draw.count) ? std::min(pl.count, 8) : 0;
+					const int shadowed = (App.shadows.active && command->draw.count) ? pl.shadowed : 0;
 					if (shadowed) {
 						ctx->bindFrameBuffer(ctx->m_shadow_framebuffer, false);
-						FrameBuffer::setDrawBuffers(2);
-						ctx->m_shadow_framebuffer->bind(true); // clears both masks
+						FrameBuffer::setDrawBuffers(3);
+						ctx->m_shadow_framebuffer->bind(true); // clears the masks
 						ctx->setViewport(cmd->m_game_size);
 						ctx->bindPipeline(ctx->m_game_pipeline, 0);
 						const Vertex* cv = ctx->m_vertices.data[frame_index].data() + command->draw.start;
@@ -823,6 +825,7 @@ void Context::onResize(glm::uvec2 w_size, glm::uvec2 g_size, uint32_t bpp)
 			shadow_framebuffer_ci.attachments = {
 				{ TEXTURE_SLOT_SHADOW, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_RGBA8, GL_RGBA } },
 				{ TEXTURE_SLOT_SHADOW2, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_RGBA8, GL_RGBA } },
+				{ TEXTURE_SLOT_SHADOW3, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_RGBA8, GL_RGBA } },
 			};
 			m_shadow_framebuffer = Context::createFrameBuffer(shadow_framebuffer_ci);
 
@@ -1106,8 +1109,14 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 	m_vertices.ptr->color1 = vertex->pargb;
 	m_vertices.ptr->color2 = m_vertex_params.color;
 	m_vertices.ptr->tex_ids = m_vertex_params.tex_ids;
-	if (App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World)
-		m_vertices.ptr->tex_ids.y |= ((d2::currently_drawing_weather_particles ? 5 : App.game.draw_class) << 8) | ((m_current_blend_index & 3) << 11);
+	if (App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World) {
+		// Additive sprites: missiles and character overlays are spells (5 skipped: weather; 6: objects such as torches and
+		// water sheen, which only glow from bright cores). Unit-less ones are rain ripples on water: weather.
+		int cls = d2::currently_drawing_weather_particles ? 5 : App.game.draw_class;
+		if (cls == 1 && (m_current_blend_index & 3) == 2)
+			cls = !d2::currently_drawing_unit ? 5 : (d2::currently_drawing_unit->dwType == d2::UnitType::Object ? 6 : 1);
+		m_vertices.ptr->tex_ids.y |= (cls << 8) | ((m_current_blend_index & 3) << 11);
+	}
 	m_vertices.ptr->flags = m_vertex_params.flags;
 	m_vertices.ptr->interp = { 0, 0, 0, 0 };
 	if (auto& ai = AnimInterp::Instance(); ai.cur) {

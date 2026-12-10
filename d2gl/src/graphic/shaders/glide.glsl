@@ -304,6 +304,7 @@ void main()
 	FragColor.a = v_Flags.z == 1u ? v_Color2.a : 1.0;
 
 	int blend = (v_TexIds.y >> 11) & 3;
+	float raw_mx = max(FragColor.r, max(FragColor.g, FragColor.b)); // before effect dimming
 	if (blend == 2 && ((v_TexIds.y >> 8) & 7) > 0)
 		FragColor.rgb *= u_SpriteFilter.z * EFFECT_SPRITE; // world additive effects (spells): piles of particles stop clipping to white
 	if (v_Flags.y == 1u || blend == 1)
@@ -318,7 +319,7 @@ void main()
 	int cls_e = (v_TexIds.y >> 8) & 7;
 	if (cls_e > 0 && cls_e != 5 && v_Flags.y != 1u) { // 5: weather (rain, splashes) never lights anything
 		if (blend == 2)
-			emit = 1.0 / EFFECT_SPRITE; // light follows the slider only; big spells are tamed in PointLights
+			emit = (1.0 / EFFECT_SPRITE) * (cls_e == 6 ? smoothstep(0.35, 0.75, raw_mx) : 1.0); // light follows the slider only; big spells are tamed in PointLights
 		else if (cls_e <= 3 && blend != 1) { // sprites, floors (lava, embers), walls
 			float mx = max(FragColor.r, max(FragColor.g, FragColor.b));
 			float sat = mx > 0.0 ? (mx - min(FragColor.r, min(FragColor.g, FragColor.b))) / mx : 0.0;
