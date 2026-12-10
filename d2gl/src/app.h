@@ -88,6 +88,12 @@ struct D2GLApp {
 		glm::uvec2 custom_size = { 0, 0 };
 		GameScreen screen = GameScreen::Movie;
 		DrawStage draw_stage = DrawStage::World;
+		uint32_t internal_scale = 1; // glide: game buffer rendered at size * internal_scale
+		uint8_t draw_class = 1; // sprite filter class: 1 sprite, 2 ground, 3 wall, 4 shadow
+		bool anchor_valid = false; // draw_anchor holds the foot point of the sprite being drawn
+		int wall_orientation = 0; // DT1 orientation of the wall tile being drawn (0: none)
+		glm::vec4 wall_box = { 1e9f, 1e9f, -1e9f, -1e9f }; // drawn bbox of that tile (game px)
+		glm::ivec2 draw_anchor = { 0, 0 };
 		glm::uvec2 tex_size = { 1024, 512 };
 		glm::vec2 tex_scale = { 1.0f, 1.0f };
 	} game;
@@ -131,6 +137,32 @@ struct D2GLApp {
 		Range<float> clamp = { 0.15f, 0.0f, 1.0f };
 		Range<float> radius = { 0.4f, 0.0f, 6.0f };
 	} sharpen;
+
+	struct {
+		bool active = true;
+		Range<float> strength = { 0.7f, 0.0f, 1.0f };
+		Range<float> sigma = { 0.12f, 0.02f, 0.5f };
+	} sprite_filter;
+
+	struct {
+		bool active = true;
+		Range<float> intensity = { 1.0f, 0.0f, 4.0f };
+		Range<float> radius = { 0.0f, -2.0f, 2.0f };
+		Range<float> darkness = { 0.4f, 0.0f, 2.0f };
+		Range<float> effects = { 0.5f, 0.1f, 1.0f }; // brightness of additive effects (spells)
+		Range<float> smoothing = { 0.85f, 0.0f, 0.97f };
+	} lighting;
+
+	struct {
+		bool active = true;
+		bool hide_d2 = true; // drop D2's skewed sprite shadows while light shadows are on
+		Range<float> strength = { 0.9f, 0.0f, 1.0f };
+		Range<float> softness = { 2.5f, 0.0f, 30.0f };    // light size in game px (penumbra)
+		Range<float> length = { 3.5f, 0.5f, 8.0f };       // max shadow length, in caster heights
+		Range<float> reach = { 4.0f, 1.0f, 8.0f };        // how far shadows read, in light radii
+		Range<float> contact = { 0.75f, 0.0f, 1.0f };      // soft blob under each character's feet
+		Range<float> height = { 90.0f, 20.0f, 200.0f };   // light height (game px) when it isn't standing on a sprite
+	} shadows;
 
 	struct {
 		bool active = false;
@@ -198,6 +230,9 @@ constexpr inline bool ISGLIDE3X()
 	return false;
 #endif
 }
+
+// Game framebuffer multiplier (glide only).
+inline uint32_t RENDERSCALE() { return ISGLIDE3X() ? App.game.internal_scale : 1; }
 
 constexpr inline float FLOATVAL(float glide3x, float ddraw)
 {

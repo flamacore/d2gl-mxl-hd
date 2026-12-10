@@ -201,7 +201,10 @@ void Wrapper::grTexSource(GrChipID_t tmu, FxU32 start_address, GrTexInfo* info)
 	const auto frame_count = ctx->getFrameCount();
 	const auto sub_tex_info = m_texture_manager->getSubTextureInfo(start_address, size, width, height, frame_count);
 	if (sub_tex_info) {
-		ctx->setVertexTexNum({ sub_tex_info->tex_num, 0 });
+		uint16_t lw = 0, lh = 0;
+		while ((1u << lw) < width) lw++;
+		while ((1u << lh) < height) lh++;
+		ctx->setVertexTexNum({ sub_tex_info->tex_num, (uint16_t)(lw | (lh << 4)) });
 		ctx->setVertexOffset(sub_tex_info->offset);
 		ctx->setVertexTexShift(sub_tex_info->shift);
 	}

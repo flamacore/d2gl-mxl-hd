@@ -410,9 +410,10 @@ void setWindowMetrics()
 	App.viewport.scale = { (float)App.viewport.size.x / App.game.size.x, (float)App.viewport.size.y / App.game.size.y };
 
 	// clang-format off
-	App.game.tex_size.x = App.game.size.x <= 1024 ? 1024 : App.game.size.x <= 2048 ? 2048 : App.game.size.x <= 4096 ? 4096 : App.game.size.x;
-	App.game.tex_size.y = App.game.size.y <=  512 ?  512 : App.game.size.y <= 1024 ? 1024 : App.game.size.y <= 2048 ? 2048 : App.game.size.y <= 4096 ? 4096 : App.game.size.y;
-	App.game.tex_scale = glm::vec2((float)App.game.size.x / App.game.tex_size.x, (float)App.game.size.y / App.game.tex_size.y);
+	const glm::uvec2 rs = App.game.size * RENDERSCALE();
+	App.game.tex_size.x = rs.x <= 1024 ? 1024 : rs.x <= 2048 ? 2048 : rs.x <= 4096 ? 4096 : rs.x <= 8192 ? 8192 : rs.x;
+	App.game.tex_size.y = rs.y <=  512 ?  512 : rs.y <= 1024 ? 1024 : rs.y <= 2048 ? 2048 : rs.y <= 4096 ? 4096 : rs.y <= 8192 ? 8192 : rs.y;
+	App.game.tex_scale = glm::vec2((float)rs.x / App.game.tex_size.x, (float)rs.y / App.game.tex_size.y);
 	// clang-format off
 
 	App.cursor.scale = { (float)App.viewport.size.x / App.game.size.x, (float)App.viewport.size.y / App.game.size.y };

@@ -46,6 +46,16 @@ void CommandBuffer::pushCommand(CommandType type, uint32_t index)
 	next();
 }
 
+void CommandBuffer::lighting(uint32_t start, uint32_t count, uint32_t index)
+{
+	m_vertex_count += count; // casters are uploaded with the frame but only drawn by the shadow pass
+	m_command->type = CommandType::Lighting;
+	m_command->index = index;
+	m_command->draw.start = start;
+	m_command->draw.count = count / 4 * 6;
+	next();
+}
+
 void CommandBuffer::drawIndexed(uint32_t start, uint32_t count)
 {
 	m_vertex_count += count;

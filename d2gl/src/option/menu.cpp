@@ -310,6 +310,63 @@ void Menu::draw()
 				drawDescription("Radius of the sampling pattern.", m_colors[Color::Gray], 12);
 			ImGui::EndDisabled();
 			drawSeparator();
+			ImGui::BeginDisabled(!ISGLIDE3X());
+				drawCheckbox_m("Sprite Filter", App.sprite_filter.active, "Edge-preserving denoise per sprite (floors strongest, UI untouched).", sprite_filter)
+					saveBool("Graphic", "sprite_filter", App.sprite_filter.active);
+				ImGui::BeginDisabled(!App.sprite_filter.active);
+					drawSlider_m(float, "", App.sprite_filter.strength, "%.3f", "", sprite_filter_strength)
+						saveFloat("Graphic", "sprite_filter_strength", App.sprite_filter.strength.value);
+					drawDescription("How much grit is smoothed away.", m_colors[Color::Gray], 12);
+					drawSlider_m(float, "", App.sprite_filter.sigma, "%.3f", "", sprite_filter_sigma)
+						saveFloat("Graphic", "sprite_filter_sigma", App.sprite_filter.sigma.value);
+					drawDescription("Color difference treated as grit (higher = softer edges).", m_colors[Color::Gray], 12);
+				ImGui::EndDisabled();
+				drawSeparator();
+				drawCheckbox_m("Dynamic Lighting", App.lighting.active, "Glowing effects (spells, fire, auras) light the scene.", lighting)
+					saveBool("Graphic", "lighting", App.lighting.active);
+				ImGui::BeginDisabled(!App.lighting.active);
+					drawSlider_m(float, "", App.lighting.intensity, "%.3f", "", lighting_intensity)
+						saveFloat("Graphic", "lighting_intensity", App.lighting.intensity.value);
+					drawDescription("Light strength.", m_colors[Color::Gray], 12);
+					drawSlider_m(float, "", App.lighting.radius, "%.3f", "", lighting_radius)
+						saveFloat("Graphic", "lighting_radius", App.lighting.radius.value);
+					drawDescription("How far light reaches.", m_colors[Color::Gray], 12);
+					drawSlider_m(float, "", App.lighting.darkness, "%.3f", "", lighting_darkness)
+						saveFloat("Graphic", "lighting_darkness", App.lighting.darkness.value);
+					drawDescription("Darkens the scene so lights stand out.", m_colors[Color::Gray], 12);
+					drawSlider_m(float, "", App.lighting.smoothing, "%.3f", "", lighting_smoothing)
+						saveFloat("Graphic", "lighting_smoothing", App.lighting.smoothing.value);
+					drawDescription("Calms light flicker (higher = slower to react).", m_colors[Color::Gray], 12);
+					drawSlider_m(float, "", App.lighting.effects, "%.2f", "", lighting_effects)
+						saveFloat("Graphic", "lighting_effects", App.lighting.effects.value);
+					drawDescription("Brightness of spells and glowing effects.", m_colors[Color::Gray], 12);
+					drawCheckbox_m("Light Shadows", App.shadows.active, "Characters and objects cast soft shadows from nearby lights.", shadows)
+						saveBool("Graphic", "shadows", App.shadows.active);
+					ImGui::BeginDisabled(!App.shadows.active);
+						drawSlider_m(float, "", App.shadows.strength, "%.3f", "", shadows_strength)
+							saveFloat("Graphic", "shadows_strength", App.shadows.strength.value);
+						drawDescription("How dark shadows are.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.shadows.softness, "%.1f", "", shadows_softness)
+							saveFloat("Graphic", "shadows_softness", App.shadows.softness.value);
+						drawDescription("Light size: softer shadow edges.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.shadows.height, "%.0f", "", shadows_height)
+							saveFloat("Graphic", "shadows_height", App.shadows.height.value);
+						drawDescription("Light height: lower = longer shadows.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.shadows.length, "%.2f", "", shadows_length)
+							saveFloat("Graphic", "shadows_length", App.shadows.length.value);
+						drawDescription("Longest shadow, in body heights.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.shadows.reach, "%.2f", "", shadows_reach)
+							saveFloat("Graphic", "shadows_reach", App.shadows.reach.value);
+						drawDescription("How far from a light shadows show, in light radii.", m_colors[Color::Gray], 12);
+						drawCheckbox_m("Hide D2 Shadows", App.shadows.hide_d2, "Turn off the game's own skewed sprite shadows.", shadows_hide_d2)
+							saveBool("Graphic", "shadows_hide_d2", App.shadows.hide_d2);
+						drawSlider_m(float, "", App.shadows.contact, "%.2f", "", shadows_contact)
+							saveFloat("Graphic", "shadows_contact", App.shadows.contact.value);
+						drawDescription("Soft shadow right under characters' feet.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				ImGui::EndDisabled();
+			ImGui::EndDisabled();
+			drawSeparator();
 			drawCheckbox_m("FXAA", App.fxaa.active, "Fast approximate anti-aliasing.", fxaa)
 				saveBool("Graphic", "fxaa", App.fxaa.active);
 			ImGui::BeginDisabled(!App.fxaa.active);

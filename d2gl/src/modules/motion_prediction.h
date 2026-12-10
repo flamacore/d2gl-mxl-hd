@@ -52,6 +52,7 @@ class MotionPrediction {
 	bool m_active = false;
 	float m_frame_time = 0.0f;
 	glm::ivec2 m_global_offset = { 0, 0 };
+	glm::ivec2 m_light_prev_offset = { 0, 0 };
 
 	std::unordered_map<uint32_t, UnitMotion> m_units;
 	UnitMotion m_player_motion;
@@ -117,6 +118,16 @@ public:
 	}
 
 	inline bool isActive() { return m_active; }
+	// How far the world moved on screen since the previous rendered frame (camera scroll plus the change of
+	// the prediction offset). Call once per frame after the world pass. Returns false when unknown.
+	inline bool worldScreenDelta(glm::ivec2& delta)
+	{
+		if (!isAvailable())
+			return false;
+		delta = getCameraStep() - (m_global_offset - m_light_prev_offset);
+		m_light_prev_offset = m_global_offset;
+		return glm::max(abs(delta.x), abs(delta.y)) < 64;
+	}
 	void toggle(bool active = true);
 	void update();
 

@@ -9,6 +9,7 @@ enum class CommandType {
 	SetBlendState,
 	DrawIndexed,
 	PreFx,
+	Lighting,
 	DrawModInGame,
 	Submit,
 	TakeScreenShot,
@@ -77,6 +78,7 @@ class CommandBuffer {
 	bool m_resized = false;
 	glm::uvec2 m_window_size = { 0, 0 };
 	glm::uvec2 m_game_size = { 0, 0 };
+	glm::vec3 m_light_shift = { 0.0f, 0.0f, 0.0f }; // xy: game px the world moved, z: 1 = history valid
 	uint32_t m_game_tex_bpp = 8;
 
 	uint8_t* m_tex_buffer = nullptr;
@@ -94,6 +96,7 @@ public:
 
 	void pushCommand(CommandType type, uint32_t index = 0);
 	void drawIndexed(uint32_t start, uint32_t count);
+	void lighting(uint32_t start, uint32_t count, uint32_t index);
 	void drawModInGame(uint32_t start, uint32_t count, uint32_t attachment = 0);
 	void resize();
 

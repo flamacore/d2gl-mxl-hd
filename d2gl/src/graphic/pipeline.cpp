@@ -149,6 +149,7 @@ BlendFactors Pipeline::blendFactor(BlendType type)
 		case BlendType::One_One: return { GL_ONE, GL_ONE, GL_ZERO, GL_ONE };
 		case BlendType::SAlpha_OneMinusSAlpha: return { GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA };
 		case BlendType::Zero_One: return { GL_ZERO, GL_ONE, GL_ZERO, GL_ONE };
+		case BlendType::One_One_AlphaSet: return { GL_ONE, GL_ONE, GL_ONE, GL_ZERO };
 	}
 	return { GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA };
 }
@@ -192,6 +193,11 @@ void Pipeline::setUniformVec2f(const std::string& name, const glm::vec2& value)
 void Pipeline::setUniformVec4f(const std::string& name, const glm::vec4& value)
 {
 	glUniform4fv(getUniformLocation(name), 1, &value.x);
+}
+
+void Pipeline::setUniformVec4fv(const std::string& name, const glm::vec4* values, int count)
+{
+	glUniform4fv(getUniformLocation(name), count, &values[0].x);
 }
 
 void Pipeline::setUniformMat4f(const std::string& name, const glm::mat4& matrix)
@@ -253,6 +259,10 @@ const char* g_shader_ddraw = {
 
 const char* g_shader_movie = {
 #include "shaders/movie.glsl.h"
+};
+
+const char* g_shader_lighting = {
+#include "shaders/lighting.glsl.h"
 };
 
 const char* g_shader_prefx = {

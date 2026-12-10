@@ -20,6 +20,7 @@
 
 #include "types.h"
 #include "vertex.h"
+#include "point_lights.h"
 
 #include "command_buffer.h"
 #include "frame_buffer.h"
@@ -45,6 +46,10 @@ namespace d2gl {
 #define TEXTURE_SLOT_BLOOM1 5
 #define TEXTURE_SLOT_BLOOM2 6
 #define TEXTURE_SLOT_HDTEXT 7
+#define TEXTURE_SLOT_ALBEDO 8
+#define TEXTURE_SLOT_EMISSION 9
+#define TEXTURE_SLOT_SHADOW 16
+#define TEXTURE_SLOT_SHADOW2 17
 
 #define TEXTURE_SLOT_LUT 11
 #define TEXTURE_SLOT_CURSOR 12
@@ -129,6 +134,8 @@ class Context {
 	Vertices<VertexMod, MAX_VERTICES_MOD, MAX_FRAME_LATENCY> m_vertices_ingame;
 	Vertices<VertexMod, MAX_VERTICES_MOD, 1> m_vertices_late;
 	VertexParams m_vertex_params;
+	glm::vec3 m_sprite_filter_data = { -1.0f, -1.0f, -1.0f };
+	glm::vec3 m_lighting_data = { -1.0f, -1.0f, -1.0f };
 
 	FrameMetrics m_frame;
 	LimiterMetrics m_limiter;
@@ -168,6 +175,11 @@ class Context {
 	std::unique_ptr<Texture> m_lut_texture;
 	std::unique_ptr<Texture> m_prefx_texture;
 	std::unique_ptr<Pipeline> m_prefx_pipeline;
+	std::unique_ptr<Pipeline> m_lighting_pipeline;
+	PointLights m_point_lights;
+	std::unique_ptr<FrameBuffer> m_shadow_framebuffer;
+	std::vector<Vertex> m_casters; // world sprites that cast shadows this frame (color2 = packed foot point)
+	size_t m_wall_start = SIZE_MAX; // first caster of the wall tile being drawn
 
 public:
 	Context();
@@ -192,6 +204,7 @@ public:
 	inline void bindPipeline(const std::unique_ptr<Pipeline>& pipeline, uint32_t index = 0) { pipeline->bind(index); }
 
 	void pushVertex(const GlideVertex* vertex, glm::vec2 fix = { 0.0f, 0.0f }, glm::ivec2 offset = { 0, 0 });
+	void addWallSegment(int orientation, glm::vec2 origin, float width);
 	void flushVertices();
 	void drawQuad(int8_t flag_x = 0, int8_t flag_y = 0, int16_t tex_id = 0);
 

@@ -267,7 +267,8 @@ void Upscaler::setupPasses()
 	m_input_texture = Context::createTexture(texture_ci);
 
 	m_passes[0].out_size = App.game.tex_size;
-	glm::uvec2 vwp_size = { (uint32_t)((float)App.game.tex_size.x * App.viewport.scale.x), (uint32_t)((float)App.game.tex_size.y * App.viewport.scale.y) };
+	const glm::vec2 vwp_scale = App.viewport.scale / (float)RENDERSCALE();
+	glm::uvec2 vwp_size = { (uint32_t)((float)App.game.tex_size.x * vwp_scale.x), (uint32_t)((float)App.game.tex_size.y * vwp_scale.y) };
 
 	for (size_t i = 0; i < m_passes.size(); i++) {
 		auto& pass = m_passes[i];

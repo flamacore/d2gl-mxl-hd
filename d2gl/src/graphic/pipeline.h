@@ -44,6 +44,7 @@ enum class BlendType : int8_t {
 	One_One,
 	SAlpha_OneMinusSAlpha,
 	Zero_One,
+	One_One_AlphaSet, // additive color, alpha replaced
 };
 
 struct BindingInfo {
@@ -106,6 +107,7 @@ public:
 	void setUniform1f(const std::string& name, float value);
 	void setUniformVec2f(const std::string& name, const glm::vec2& value);
 	void setUniformVec4f(const std::string& name, const glm::vec4& value);
+	void setUniformVec4fv(const std::string& name, const glm::vec4* values, int count);
 	void setUniformMat4f(const std::string& name, const glm::mat4& matrix);
 
 	inline const GLuint getId() const { return m_id; }
@@ -124,6 +126,7 @@ extern const char* g_shader_glide;
 extern const char* g_shader_ddraw;
 extern const char* g_shader_movie;
 extern const char* g_shader_prefx;
+extern const char* g_shader_lighting;
 extern const char* g_shader_postfx;
 extern const char* g_shader_mod;
 extern const char* g_shader_hdtext;

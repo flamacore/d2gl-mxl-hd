@@ -178,7 +178,7 @@ void saveIni()
 		"[Graphic]\n\n"
 		"; Upscale shader.\n"
 		"; RetroArch's slang shader preset files (.slangp).\n"
-		"shader_preset=%d\n\n"
+		"shader_preset=%s\n\n"
 		"; Color grading (LUT) (only available in glide mode).\n"
 		"; Set one of 1-%d predefined luts. 0 = game default.\n"
 		"lut=%d\n\n"
@@ -187,6 +187,36 @@ void saveIni()
 		"sharpen_strength=%.3f\n"
 		"sharpen_clamp=%.3f\n"
 		"sharpen_radius=%.3f\n\n"
+		"; Internal scaling multiplier 1-4 (glide only, restart required).\n"
+		"; Sprites are reconstructed at this resolution; pair with a simple shader_preset (bilinear).\n"
+		"internal_scale=%d\n\n"
+		"; Sprite filter: edge-preserving per-sprite denoise (floors strongest, UI untouched).\n"
+		"; sigma: color difference treated as grit (higher = smoother, softer edges).\n"
+		"sprite_filter=%s\n"
+		"sprite_filter_strength=%.3f\n"
+		"sprite_filter_sigma=%.3f\n\n"
+		"; Dynamic lighting: glowing effects (spells, fire, auras) light the scene (glide only).\n"
+		"; radius: -2 (tight) to 2 (wide).\n"
+		"lighting=%s\n"
+		"lighting_intensity=%.3f\n"
+		"lighting_radius=%.3f\n"
+		"; darkness: 0-2, darkens the game's own image while lighting is on (glowing things stay bright).\n"
+		"lighting_darkness=%.3f\n"
+		"; smoothing: 0-0.97, per-frame lerp toward new light (higher = calmer flicker, slower response).\n"
+		"lighting_smoothing=%.3f\n"
+		"; effects: 0.1-1, brightness of spells and other glowing effects (sprite and the light they cast).\n"
+		"lighting_effects=%.2f\n"
+		"; Shadows from the strongest lights. softness: light size in game px, height: light height in game px.\n"
+		"shadows=%s\n"
+		"shadows_strength=%.3f\n"
+		"shadows_softness=%.1f\n"
+		"shadows_height=%.0f\n"
+		"; length: longest shadow in caster heights, reach: how far from a light shadows show (light radii).\n"
+		"shadows_length=%.2f\n"
+		"shadows_reach=%.2f\n"
+		"shadows_hide_d2=%s\n"
+		"; contact: 0-1, soft round shadow under each character's feet.\n"
+		"shadows_contact=%.2f\n\n"
 		"; Fast approximate anti-aliasing (preset: 0-2).\n"
 		"fxaa=%s\n"
 		"fxaa_preset=%d\n\n"
@@ -206,6 +236,24 @@ void saveIni()
 		App.sharpen.strength.value,
 		App.sharpen.clamp.value,
 		App.sharpen.radius.value,
+		App.game.internal_scale,
+		boolString(App.sprite_filter.active),
+		App.sprite_filter.strength.value,
+		App.sprite_filter.sigma.value,
+		boolString(App.lighting.active),
+		App.lighting.intensity.value,
+		App.lighting.radius.value,
+		App.lighting.darkness.value,
+		App.lighting.smoothing.value,
+		App.lighting.effects.value,
+		boolString(App.shadows.active),
+		App.shadows.strength.value,
+		App.shadows.softness.value,
+		App.shadows.height.value,
+		App.shadows.length.value,
+		App.shadows.reach.value,
+		boolString(App.shadows.hide_d2),
+		App.shadows.contact.value,
 		boolString(App.fxaa.active),
 		App.fxaa.presets.selected,
 		boolString(App.bloom.active),
@@ -336,6 +384,27 @@ void loadIni()
 		App.sharpen.strength.value = getFloat("Graphic", "sharpen_strength", App.sharpen.strength);
 		App.sharpen.clamp.value = getFloat("Graphic", "sharpen_clamp", App.sharpen.clamp);
 		App.sharpen.radius.value = getFloat("Graphic", "sharpen_radius", App.sharpen.radius);
+
+		App.game.internal_scale = getInt("Graphic", "internal_scale", App.game.internal_scale, 1, 4);
+
+		App.sprite_filter.active = getBool("Graphic", "sprite_filter", App.sprite_filter.active);
+		App.sprite_filter.strength.value = getFloat("Graphic", "sprite_filter_strength", App.sprite_filter.strength);
+		App.sprite_filter.sigma.value = getFloat("Graphic", "sprite_filter_sigma", App.sprite_filter.sigma);
+
+		App.lighting.active = getBool("Graphic", "lighting", App.lighting.active);
+		App.lighting.intensity.value = getFloat("Graphic", "lighting_intensity", App.lighting.intensity);
+		App.lighting.radius.value = getFloat("Graphic", "lighting_radius", App.lighting.radius);
+		App.lighting.darkness.value = getFloat("Graphic", "lighting_darkness", App.lighting.darkness);
+		App.lighting.smoothing.value = getFloat("Graphic", "lighting_smoothing", App.lighting.smoothing);
+		App.lighting.effects.value = getFloat("Graphic", "lighting_effects", App.lighting.effects);
+		App.shadows.active = getBool("Graphic", "shadows", App.shadows.active);
+		App.shadows.strength.value = getFloat("Graphic", "shadows_strength", App.shadows.strength);
+		App.shadows.softness.value = getFloat("Graphic", "shadows_softness", App.shadows.softness);
+		App.shadows.height.value = getFloat("Graphic", "shadows_height", App.shadows.height);
+		App.shadows.length.value = getFloat("Graphic", "shadows_length", App.shadows.length);
+		App.shadows.reach.value = getFloat("Graphic", "shadows_reach", App.shadows.reach);
+		App.shadows.hide_d2 = getBool("Graphic", "shadows_hide_d2", App.shadows.hide_d2);
+		App.shadows.contact.value = getFloat("Graphic", "shadows_contact", App.shadows.contact);
 
 		App.bloom.active = getBool("Graphic", "bloom", App.bloom.active);
 		App.bloom.exposure.value = getFloat("Graphic", "bloom_exposure", App.bloom.exposure);

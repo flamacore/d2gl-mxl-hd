@@ -249,7 +249,10 @@ void __stdcall drawImageHooked(CellContext* cell, int x, int y, uint32_t gamma, 
 
 	if (modules::HDText::Instance().drawImage(cell, x, y, draw_mode)) {
 		const auto pos = modules::MotionPrediction::Instance().drawImage(x, y, D2DrawFn::Image, gamma, draw_mode);
+		App.game.draw_anchor = pos;
+		App.game.anchor_valid = true;
 		drawImage(cell, pos.x, pos.y, gamma, draw_mode, palette);
+		App.game.anchor_valid = false;
 	}
 
 	modules::HDText::drawItemQuantity(true);
@@ -270,7 +273,10 @@ void __stdcall drawShiftedImageHooked(CellContext* cell, int x, int y, uint32_t 
 {
 	if (modules::HDText::Instance().drawShiftedImage(cell, x, y)) {
 		auto pos = modules::MotionPrediction::Instance().drawImage(x, y, D2DrawFn::ShiftedImage);
+		App.game.draw_anchor = pos;
+		App.game.anchor_valid = true;
 		drawShiftedImage(cell, pos.x, pos.y, gamma, draw_mode, global_palette_shift);
+		App.game.anchor_valid = false;
 	}
 }
 
@@ -310,7 +316,11 @@ void __stdcall drawImageFastHooked(CellContext* cell, int x, int y, uint8_t pale
 void __stdcall drawShadowHooked(CellContext* cell, int x, int y)
 {
 	const auto pos = modules::MotionPrediction::Instance().drawImage(x, y, D2DrawFn::Shadow);
+	if (ISGLIDE3X() && App.lighting.active && App.shadows.active && App.shadows.hide_d2 && App.game.screen == GameScreen::InGame)
+		return;
+	App.game.draw_class = 4;
 	drawShadow(cell, pos.x, pos.y);
+	App.game.draw_class = 1;
 }
 
 void __stdcall drawSolidRectExHooked(int left, int top, int right, int bottom, uint32_t color, int draw_mode)
@@ -341,25 +351,60 @@ bool __stdcall drawGroundTileHooked(TileContext* tile, GFXLight* light, int x, i
 	}
 
 	const auto offset = modules::MotionPrediction::Instance().getGlobalOffset();
-	return drawGroundTile(tile, light, x - offset.x, y - offset.y, world_x, world_y, alpha, screen_panels, tile_data);
+	App.game.draw_class = 2;
+	const bool ret = drawGroundTile(tile, light, x - offset.x, y - offset.y, world_x, world_y, alpha, screen_panels, tile_data);
+	App.game.draw_class = 1;
+	return ret;
+}
+
+// The tile's origin is the bottom-left of its image (blocks of 32 px). Recover it in vertex space from the drawn
+// box (snapping the box-to-origin distance to whole blocks cancels camera smoothing offsets) and hand the
+// footprint to the shadow pass: left walls rise from the origin to the right, right walls fall to it (slope 1/2).
+static void addWallFootprint(TileContext* tile, int x, int y)
+{
+	const auto box = App.game.wall_box;
+	if (box.x > 1e8f)
+		return; // nothing drawn (off screen)
+	const glm::vec2 origin = {
+		box.x - std::round((box.x - x) / 32.0f) * 32.0f,
+		box.w - std::round((box.w - y) / 32.0f) * 32.0f,
+	};
+	App.context->addWallSegment((int)tile->dwOrientation, origin, (float)tile->dwSizeX);
 }
 
 bool __stdcall drawWallTileHooked(TileContext* tile, int x, int y, GFXLight* light, int screen_panels)
 {
 	const auto offset = modules::MotionPrediction::Instance().getGlobalOffset(true);
-	return drawWallTile(tile, x - offset.x, y - offset.y, light, screen_panels);
+	App.game.draw_class = 3;
+	App.game.wall_orientation = tile->dwOrientation;
+	App.game.wall_box = { 1e9f, 1e9f, -1e9f, -1e9f };
+	const bool ret = drawWallTile(tile, x - offset.x, y - offset.y, light, screen_panels);
+	addWallFootprint(tile, x - offset.x, y - offset.y);
+	App.game.wall_orientation = 0;
+	App.game.draw_class = 1;
+	return ret;
 }
 
 bool __stdcall drawTransWallTileHooked(TileContext* tile, int x, int y, GFXLight* light, int screen_panels, uint8_t alpha)
 {
 	const auto offset = modules::MotionPrediction::Instance().getGlobalOffset(true);
-	return drawTransWallTile(tile, x - offset.x, y - offset.y, light, screen_panels, alpha);
+	App.game.draw_class = 3;
+	App.game.wall_orientation = tile->dwOrientation;
+	App.game.wall_box = { 1e9f, 1e9f, -1e9f, -1e9f };
+	const bool ret = drawTransWallTile(tile, x - offset.x, y - offset.y, light, screen_panels, alpha);
+	addWallFootprint(tile, x - offset.x, y - offset.y);
+	App.game.wall_orientation = 0;
+	App.game.draw_class = 1;
+	return ret;
 }
 
 bool __stdcall drawShadowTileHooked(TileContext* tile, int x, int y, int draw_mode, int screen_panels)
 {
 	const auto offset = modules::MotionPrediction::Instance().getGlobalOffset(true);
-	return drawShadowTile(tile, x - offset.x, y - offset.y, draw_mode, screen_panels);
+	App.game.draw_class = 4;
+	const bool ret = drawShadowTile(tile, x - offset.x, y - offset.y, draw_mode, screen_panels);
+	App.game.draw_class = 1;
+	return ret;
 }
 
 void __fastcall takeScreenShotHooked()

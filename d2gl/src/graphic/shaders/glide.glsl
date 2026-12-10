@@ -26,6 +26,8 @@ layout(location = 4) in ivec2 TexIds;
 layout(location = 5) in uvec4 Flags;
 
 uniform mat4 u_MVP;
+uniform vec4 u_Shadow; // x > 0: shadow pass (coverage per sample), yz: light ground point (game px), w: light height
+uniform vec4 u_ShadowOwner; // xy: foot point of the sprite the light belongs to (casts no shadow from it), z: max length
 
 out vec2 v_TexCoord;
 out vec4 v_Color1;
@@ -36,6 +38,27 @@ flat out uvec4 v_Flags;
 void main()
 {
 	gl_Position = u_MVP * vec4(Position, 0.0, 1.0);
+	if (u_Shadow.x > 0.0) {
+		// The sprite stands upright on its foot point (packed into Color2 by the CPU). Each corner sits at
+		// ground point g with height z; the ray from the light through it hits the ground at
+		// g + (g - light) * z / (h - z). Written homogeneous so the sprite maps projectively (perspective-
+		// correct texture).
+		vec4 b = floor(Color2 * 255.0 + 0.5);
+		vec2 foot = vec2(b.x + b.y * 256.0, b.z + b.w * 256.0) - 16384.0;
+		float z = foot.y - Position.y;
+		vec2 g = vec2(Position.x, foot.y);
+		// Physical length is distance * z / (h - z): huge for D2's low lights. w is raised so the shadow
+		// reaches at most u_ShadowOwner.z caster heights from its foot, keeping the projective form.
+		float w = max(u_Shadow.w - z, length(g - u_Shadow.yz) / u_ShadowOwner.z + 1.0);
+		gl_Position = u_MVP * vec4(g * (w + z) - u_Shadow.yz * z, 0.0, w);
+		if (all(lessThan(abs(foot - u_ShadowOwner.xy), vec2(1.5))))
+			gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // outside the clip volume
+		// Walls (foot on their base line) cast only away from lights clearly in front of them (screen-down side):
+		// a light against or behind a wall would flip its shadow onto the open ground in front.
+		if (Flags.w >= 22u && dot(u_Shadow.yz - g, normalize(Flags.w == 22u ? vec2(0.5, 1.0) : vec2(-0.5, 1.0))) < 6.0)
+			gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+
+	}
 	v_TexCoord = TexCoord;
 	v_Color1 = Color1.bgra;
 	v_Color2 = Color2.abgr;
@@ -50,6 +73,8 @@ layout(location = 0) out vec4 FragColor;
 layout(location = 1) out vec4 FragColorMap;
 layout(location = 2) out vec4 FragColorMask;
 layout(location = 3) out vec4 FragColorHD;
+layout(location = 4) out vec4 FragColorAlbedo; // unlit surface color (lighting pass input)
+layout(location = 5) out vec4 FragColorEmit;   // additive draws = light emitters
 
 layout(std140) uniform ubo_Colors {
 	vec4 u_Palette[256];
@@ -57,6 +82,8 @@ layout(std140) uniform ubo_Colors {
 };
 
 uniform sampler2DArray u_Texture;
+uniform vec4 u_Shadow;
+uniform vec4 u_SpriteFilter; // x: strength (0 = off), y: 1 / (2 * sigma^2), z: additive effect brightness
 
 in vec2 v_TexCoord;
 in vec4 v_Color1;
@@ -64,24 +91,186 @@ in vec4 v_Color2;
 flat in ivec2 v_TexIds;
 flat in uvec4 v_Flags;
 
+// v_TexIds.y: bits 0-3 log2(width), 4-7 log2(height), 8-10 class (0 ui, 1 sprite, 2 ground, 3 wall, 4 shadow),
+// 11-12 blend index (0 opaque, 1 multiply, 2 additive, 3 alpha).
+// ponytail: per-class strengths hardcoded, expose in ini if tuning per class matters.
+const float EFFECT_SPRITE = 0.65; // inherent dimming of additive effect sprites, on top of the slider
+const float CLASS_STRENGTH[5] = float[](0.0, 0.5, 1.0, 0.75, 0.0);
+
+vec4 fetchTexel(ivec2 p, ivec2 lo, ivec2 hi, bool ckey)
+{
+	int idx = int(texelFetch(u_Texture, ivec3(clamp(p, lo, hi), v_TexIds.x), 0).r * 255.0 + 0.5);
+	return vec4(u_Palette[idx].rgb, (ckey && idx == 0) ? 0.0 : 1.0);
+}
+
+// Per-sprite xBR-lv2 (Hyllian's xBR level 2, CORNER_C, freescale) inside the sprite's own atlas cell,
+// then a 4x4 bilateral that averages low-contrast grit and keeps real edges.
+// Transparent texels get a luma far from any color, so silhouettes are reconstructed too;
+// colors are premultiplied so edges never pick up the key color.
+const vec3 XBR_Y = vec3(0.2126, 0.7152, 0.0722) * 48.0;
+const float XBR_EQ = 15.0;
+const float XBR_LV2 = 2.0;
+
+vec4 T[25]; // premultiplied texels, (y + 2) * 5 + (x + 2) relative to the texel under the fragment
+
+vec4 tx(int x, int y) { return T[(y + 2) * 5 + (x + 2)]; }
+float lum(vec4 c) { return c.a > 0.0 ? dot(c.rgb, XBR_Y) : -48.0; }
+vec4 lum4(vec4 a, vec4 b, vec4 c, vec4 d) { return vec4(lum(a), lum(b), lum(c), lum(d)); }
+vec4 df(vec4 a, vec4 b) { return abs(a - b); }
+vec4 eqv(vec4 a, vec4 b) { return vec4(lessThan(df(a, b), vec4(XBR_EQ))); }
+vec4 nev(vec4 a, vec4 b) { return vec4(notEqual(a, b)); }
+vec4 wdist(vec4 a, vec4 b, vec4 c, vec4 d, vec4 e, vec4 f, vec4 g, vec4 h) { return df(a, b) + df(a, c) + df(d, e) + df(d, f) + 4.0 * df(g, h); }
+float cdf(vec4 a, vec4 b) { vec4 d = abs(a - b); return d.r + d.g + d.b + d.a; }
+
+vec3 spriteSample(float amount, bool ckey, out float coverage)
+{
+	ivec2 dim = ivec2(1 << (v_TexIds.y & 15), 1 << ((v_TexIds.y >> 4) & 15));
+	vec2 tpf = v_TexCoord * 512.0;
+	ivec2 tp = ivec2(floor(tpf));
+	ivec2 lo = (tp / max(dim.x, dim.y)) * max(dim.x, dim.y);
+	ivec2 hi = lo + dim - 1;
+
+	for (int y = -2; y <= 2; y++)
+		for (int x = -2; x <= 2; x++) {
+			vec4 c = fetchTexel(tp + ivec2(x, y), lo, hi, ckey);
+			T[(y + 2) * 5 + (x + 2)] = vec4(c.rgb * c.a, c.a);
+		}
+
+	vec4 A = tx(-1, -1), B = tx(0, -1), C = tx(1, -1);
+	vec4 D = tx(-1, 0), E = tx(0, 0), F = tx(1, 0);
+	vec4 G = tx(-1, 1), H = tx(0, 1), I = tx(1, 1);
+
+	vec4 b = lum4(B, D, H, F);
+	vec4 c = lum4(C, A, G, I);
+	vec4 e = vec4(lum(E));
+	vec4 d = b.yzwx, f = b.wxyz, g = c.zwxy, h = b.zwxy, i = c.wxyz;
+	vec4 i4 = lum4(tx(2, 1), tx(1, -2), tx(-2, -1), tx(-1, 2));
+	vec4 i5 = lum4(tx(1, 2), tx(2, -1), tx(-1, -2), tx(-2, 1));
+	vec4 h5 = lum4(tx(0, 2), tx(2, 0), tx(0, -2), tx(-2, 0));
+	vec4 f4 = h5.yzwx;
+
+	vec2 fp = tpf - vec2(tp);
+	float dl = clamp(max(fwidth(tpf.x), fwidth(tpf.y)), 0.05, 1.0); // texels per output pixel (freescale)
+	vec4 delta = vec4(dl), deltaL = vec4(0.5 * dl, dl, 0.5 * dl, dl), deltaU = deltaL.yxwz;
+
+	vec4 fx = vec4(1.0, -1.0, -1.0, 1.0) * fp.y + vec4(1.0, 1.0, -1.0, -1.0) * fp.x;
+	vec4 fx_left = vec4(1.0, -1.0, -1.0, 1.0) * fp.y + vec4(0.5, 2.0, -0.5, -2.0) * fp.x;
+	vec4 fx_up = vec4(1.0, -1.0, -1.0, 1.0) * fp.y + vec4(2.0, 0.5, -2.0, -0.5) * fp.x;
+
+	vec4 lv0 = nev(e, f) * nev(e, h);
+	vec4 lv1 = lv0 * clamp((1.0 - eqv(f, b)) * (1.0 - eqv(f, c)) + (1.0 - eqv(h, d)) * (1.0 - eqv(h, g))
+		+ eqv(e, i) * clamp((1.0 - eqv(f, f4)) * (1.0 - eqv(f, i4)) + (1.0 - eqv(h, h5)) * (1.0 - eqv(h, i5)), 0.0, 1.0)
+		+ eqv(e, g) + eqv(e, c), 0.0, 1.0);
+	vec4 lv2_left = nev(e, g) * nev(d, g);
+	vec4 lv2_up = nev(e, c) * nev(b, c);
+
+	vec4 fx45i = clamp((fx + delta - vec4(1.5, 0.5, -0.5, 0.5) - 0.25) / (2.0 * delta), 0.0, 1.0);
+	vec4 fx45 = clamp((fx + delta - vec4(1.5, 0.5, -0.5, 0.5)) / (2.0 * delta), 0.0, 1.0);
+	vec4 fx30 = clamp((fx_left + deltaL - vec4(1.0, 1.0, -0.5, 0.0)) / (2.0 * deltaL), 0.0, 1.0);
+	vec4 fx60 = clamp((fx_up + deltaU - vec4(2.0, 0.0, -1.0, 0.5)) / (2.0 * deltaU), 0.0, 1.0);
+
+	vec4 wd1 = wdist(e, c, g, i, h5, f4, h, f);
+	vec4 wd2 = wdist(h, d, i5, f, i4, b, e, i);
+
+	vec4 edri = vec4(lessThanEqual(wd1, wd2)) * lv0;
+	vec4 edr = vec4(lessThan(wd1, wd2)) * lv1;
+	vec4 edr_left = vec4(lessThanEqual(XBR_LV2 * df(f, g), df(h, c))) * lv2_left * edr;
+	vec4 edr_up = vec4(greaterThanEqual(df(f, g), XBR_LV2 * df(h, c))) * lv2_up * edr;
+
+	vec4 mx = max(max(edr_left * fx30, edr_up * fx60), max(edr * fx45, edri * fx45i));
+	vec4 px = vec4(lessThanEqual(df(e, f), df(e, h)));
+
+	vec4 r1 = mix(mix(E, mix(H, F, px.x), mx.x), mix(B, D, px.z), mx.z);
+	vec4 r2 = mix(mix(E, mix(F, B, px.y), mx.y), mix(D, H, px.w), mx.w);
+	vec4 res = cdf(E, r1) >= cdf(E, r2) ? r1 : r2;
+
+	coverage = res.a;
+	if (res.a <= 0.0)
+		return vec3(0.0);
+	vec3 ref = res.rgb / res.a;
+	if (amount <= 0.0)
+		return ref;
+
+	// Bilateral 4x4 around the sample point, weighted toward colors close to the xBR result.
+	ivec2 i0 = ivec2(floor(tpf - 0.5)) - tp;
+	vec2 fo = tpf - 0.5 - vec2(tp + i0);
+	vec3 sum = vec3(0.0);
+	float wsum = 0.0;
+	for (int y = -1; y <= 2; y++)
+		for (int x = -1; x <= 2; x++) {
+			vec4 t = tx(i0.x + x, i0.y + y);
+			vec2 ds = vec2(x, y) - fo;
+			vec3 dr = t.rgb - ref;
+			float w = t.a * exp(-dot(ds, ds) * 0.9 - dot(dr, dr) * u_SpriteFilter.y);
+			sum += t.rgb * w;
+			wsum += w;
+		}
+	return wsum > 1e-5 ? mix(ref, sum / wsum, amount) : ref;
+}
+
 void main()
 {
+	if (u_Shadow.x > 0.0) {
+		float r = texture(u_Texture, vec3(v_TexCoord, v_TexIds.x)).r;
+		if (v_Flags.x == 1u && r == 0.0)
+			discard; // cut by the art's alpha (sprites and walls)
+		FragColor = vec4(u_Shadow.x);
+		return;
+	}
+
 	if (v_Flags.y == 1u)
 		FragColor = v_Color2;
 	else
 	{
-		float red = texture(u_Texture, vec3(v_TexCoord, v_TexIds.x)).r;
+		int cls = min((v_TexIds.y >> 8) & 7, 4);
+		bool ckey = v_Flags.x == 1u;
+		vec4 color;
 
-		if (v_Flags.x == 1u && red == 0.0)
-			discard;
+		if (u_SpriteFilter.x > 0.0 && cls > 0) {
+			float coverage;
+			color = vec4(spriteSample(u_SpriteFilter.x * CLASS_STRENGTH[cls], ckey, coverage), 1.0);
+			if (ckey && coverage < 0.5)
+				discard;
+		} else {
+			float red = texture(u_Texture, vec3(v_TexCoord, v_TexIds.x)).r;
+			if (ckey && red == 0.0)
+				discard;
+			color = u_Palette[int(red * 255.0 + 0.5)];
+		}
 
-		FragColor = v_Color1 * u_Palette[int(red * 255)];
+		FragColor = v_Color1 * color;
+		FragColorAlbedo = color;
 	}
 
 	FragColor.r = u_Gamma[int(FragColor.r * 255)].r;
 	FragColor.g = u_Gamma[int(FragColor.g * 255)].g;
 	FragColor.b = u_Gamma[int(FragColor.b * 255)].b;
 	FragColor.a = v_Flags.z == 1u ? v_Color2.a : 1.0;
+
+	int blend = (v_TexIds.y >> 11) & 3;
+	if (blend == 2 && ((v_TexIds.y >> 8) & 7) > 0)
+		FragColor.rgb *= u_SpriteFilter.z * EFFECT_SPRITE; // world additive effects (spells): piles of particles stop clipping to white
+	if (v_Flags.y == 1u || blend == 1)
+		FragColorAlbedo = FragColor; // solid fills and multiply (shadows) darken the surface as-is
+	else
+		FragColorAlbedo = vec4(u_Gamma[int(FragColorAlbedo.r * 255)].r, u_Gamma[int(FragColorAlbedo.g * 255)].g, u_Gamma[int(FragColorAlbedo.b * 255)].b, FragColor.a);
+	if (blend == 2)
+		FragColorAlbedo = vec4(0.0); // additive adds nothing to the surface
+	// Emitters: additive draws, plus bright saturated pixels on world sprites (fire, lightning, embers, poison);
+	// white highlights are unsaturated and don't count. Solid fills (rain lines) never emit.
+	float emit = 0.0;
+	int cls_e = (v_TexIds.y >> 8) & 7;
+	if (cls_e > 0 && cls_e != 5 && v_Flags.y != 1u) { // 5: weather (rain, splashes) never lights anything
+		if (blend == 2)
+			emit = 1.0 / EFFECT_SPRITE; // light follows the slider only; big spells are tamed in PointLights
+		else if (cls_e <= 3 && blend != 1) { // sprites, floors (lava, embers), walls
+			float mx = max(FragColor.r, max(FragColor.g, FragColor.b));
+			float sat = mx > 0.0 ? (mx - min(FragColor.r, min(FragColor.g, FragColor.b))) / mx : 0.0;
+			emit = smoothstep(0.72, 0.92, mx) * smoothstep(0.45, 0.7, sat) * FragColor.a;
+		}
+	}
+	// alpha: does this surface receive point-light shadows (floors) or not (standing sprites, walls, glowing effects)
+	FragColorEmit = vec4(FragColor.rgb * emit, (cls_e == 1 || cls_e == 3 || blend == 2) ? 0.0 : 1.0);
 
 	FragColorMap = vec4(0.0);
 	if (v_Flags.w > 0u && v_Flags.w < 10u)
