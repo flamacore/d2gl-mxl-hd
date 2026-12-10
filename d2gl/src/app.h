@@ -164,6 +164,27 @@ struct D2GLApp {
 		Range<float> blur = { 1.0f, 0.0f, 4.0f };             // softens both, game px
 	} ao;
 
+	struct { // bounced light (needs Dynamic Lighting): lit surfaces throw some light, tinted by their color, around them
+		bool active = true;
+		Range<float> strength = { 0.6f, 0.0f, 2.0f };
+		Range<float> reach = { 2.0f, 1.0f, 4.0f }; // in light radii
+	} gi;
+
+	struct { // wet floors while it rains (needs Dynamic Lighting): darker ground, lights reflected in it
+		bool active = true;
+		Range<float> darken = { 0.35f, 0.0f, 0.8f };
+		Range<float> reflections = { 1.0f, 0.0f, 3.0f };
+		Range<float> length = { 1.0f, 0.3f, 3.0f }; // reflection streak length
+	} wet;
+
+	struct { // fake depth: per-pixel height above the ground from sprite feet and wall base lines (glide only)
+		bool active = true; // 3D point lights; Light Shadows then trace every light through the height buffer
+		Range<float> lights = { 24.0f, 1.0f, 48.0f };    // how many of the strongest lights trace shadows
+		Range<float> thickness = { 24.0f, 4.0f, 96.0f }; // how deep a sprite is assumed to be (walls x3), game px
+		Range<float> fog = { 0.35f, 0.0f, 1.0f };        // depth darkening: further up the screen = further away = darker
+		bool debug = false; // show the height buffer
+	} depth;
+
 	struct {
 		bool active = true;
 		bool hide_d2 = true; // drop D2's skewed sprite shadows while light shadows are on

@@ -30,10 +30,14 @@ uniform sampler2D u_EmissionTexture;
 uniform vec4 u_Lighting; // x: intensity, y: radius, z: darkness, w: ambient occlusion strength
 uniform vec4 u_AOParams; // x: contact darkness, y: contact length (game px), z: cavity darkness, w: cavity radius (game px)
 uniform float u_AOBlur;  // game px
+uniform vec4 u_GI;       // x: bounced light strength, y: albedo mip of the surroundings, z: 1 / reach^2 (light radii)
+uniform vec4 u_Wet;      // x: wetness, y: darkening, z: reflection strength, w: reflection length
 uniform vec4 u_GameSize;
 uniform int u_LightCount;
 uniform vec4 u_LightPos[48];   // xy: game px (y up), z: radius, w: strength
-uniform vec4 u_LightColor[48];      // w: shadow fade of the first u_ShadowParams.x lights
+uniform vec4 u_LightColor[48];      // w: shadow fade of the first u_ShadowParams.x (or u_Depth.w) lights
+uniform vec4 u_LightHeight[48];     // x: 3D light height above its ground point (game px), smoothed on the CPU
+uniform vec4 u_Origin;              // xy: camera scroll (game px): noise anchored to the world, not the screen
 uniform sampler2D u_ShadowTexture;  // rgba: occlusion of lights 0..3
 uniform sampler2D u_ShadowTexture2; // rgba: occlusion of lights 4..7
 uniform sampler2D u_ShadowTexture3; // rgba: occlusion of lights 8..11
@@ -41,6 +45,10 @@ uniform vec4 u_ShadowParams;        // x: shadowed light count, y: strength, z: 
 uniform int u_BlobCount;
 uniform float u_BlobStrength;
 uniform vec4 u_Blobs[64];           // xy: foot (game px, y up), z: radius, w: weight
+uniform sampler2D u_HeightTexture;  // x: height above the ground (game px), y: kind (0 floor, 1 card, 2/3 left/right wall)
+uniform vec4 u_Depth;               // x: 3D lighting on, y: traced shadow strength (0 off), z: occluder thickness, w: shadowed lights
+uniform vec4 u_Depth2;              // x: light size (game px, soft shadows), y: shadow reach^2 (light radii), z: depth darkening
+uniform int u_DepthDebug;
 
 in vec2 v_TexCoord;
 
@@ -49,9 +57,53 @@ in vec2 v_TexCoord;
 // character standing there) count as flat so sprite outlines don't emboss the ground.
 float reliefHeight(vec2 uv, float h0)
 {
-	if (texture(u_EmissionTexture, uv).a < 0.35)
+	if (textureLod(u_EmissionTexture, uv, 0.0).a < 0.35) // Lod: called in loops and branches (no derivatives there)
 		return h0;
-	return dot(texture(u_AlbedoTexture, uv).rgb, vec3(0.3, 0.59, 0.11));
+	return dot(textureLod(u_AlbedoTexture, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
+}
+
+// Fake 3D. Screen (x, y up) + height h -> world (x, h, 2 * (y - h)): the foot of the pixel sits h below it on screen and
+// ground depth runs twice as fast as screen y (isometric). The camera looks along -C, C = (0, 1, -2) / sqrt(5).
+vec3 worldPos(vec2 s, float h) { return vec3(s.x, h, 2.0 * (s.y - h)); }
+
+// Is ray point Q hidden behind a card or wall drawn in front of it (nearer the camera, by less than its thickness)?
+// Alpha-exact: only drawn pixels are in the height buffer.
+float occludedAt(vec3 Q, vec2 px)
+{
+	vec2 s = vec2(Q.x, Q.y + Q.z * 0.5);
+	vec2 uv = s * px;
+	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+		return 0.0;
+	vec4 hb = textureLod(u_HeightTexture, uv, 0.0);
+	if (hb.y < 0.5)
+		return 0.0; // floors don't block
+	float behind = Q.z - 2.0 * (s.y - hb.x);
+	float thick = hb.y > 1.5 ? u_Depth.z * 3.0 : u_Depth.z;
+	return smoothstep(0.5, 3.0, behind) * (1.0 - smoothstep(thick * 0.6, thick, behind));
+}
+
+// Shadow ray from P to the light, as a cone toward the light's disk (light size): three rays side by side, the outer
+// two widening toward the light, give a soft penumbra that grows with the distance to the caster; per-pixel jitter
+// smooths its steps.
+float traceShadow(vec3 P, vec3 L3, float jitter, vec2 px)
+{
+	vec3 D = L3 - P;
+	float len = length(D);
+	vec3 side = vec3(-D.z, 0.0, D.x);
+	side = dot(side, side) > 1e-4 ? normalize(side) : vec3(1.0, 0.0, 0.0);
+	float occ = 0.0;
+	const int STEPS = 12;
+	for (int k = 0; k < STEPS; k++) {
+		float t = (float(k) + jitter) / float(STEPS);
+		float u = mix(3.0 / len, 0.94, t * t); // denser near the receiver: crisp contact
+		vec3 Q = P + D * u;
+		vec3 w = side * (u_Depth2.x * u * (0.6 + 0.8 * jitter));
+		float o = (occludedAt(Q, px) + occludedAt(Q + w, px) + occludedAt(Q - w, px)) / 3.0;
+		occ = max(occ, o);
+		if (occ > 0.99)
+			break;
+	}
+	return occ;
 }
 
 void main()
@@ -84,7 +136,7 @@ void main()
 			for (int c = -1; c <= 1; c++) {
 				for (int k = 1; k <= 6; k++) {
 					float d = len * float(k * k) / 36.0;
-					float s = texture(u_EmissionTexture, v_TexCoord + vec2(float(c) * blur, d) * px).a;
+					float s = textureLod(u_EmissionTexture, v_TexCoord + vec2(float(c) * blur, d) * px, 0.0).a;
 					if (s > 0.1 && s < 0.75) {
 						ao += (1.0 - d / len) / 3.0;
 						break;
@@ -119,18 +171,70 @@ void main()
 		n = normalize(vec3(-gx * relief, -gy * relief, 1.0)); // y up, like p and the light positions
 	}
 
+	// 3D: position and normal of this pixel. Normals: floor up, cards face the camera, walls face out along their base.
+	vec4 hk = textureLod(u_HeightTexture, v_TexCoord, 0.0);
+	int kind = u_Depth.x > 0.0 ? int(hk.y + 0.5) : 0;
+	vec3 P = worldPos(p, hk.x);
+	vec3 N = vec3(0.0, 1.0, 0.0), T = vec3(1.0, 0.0, 0.0), B = vec3(0.0, 0.0, 1.0);
+	if (kind == 1) { N = vec3(0.0, 0.4472, -0.8944); B = vec3(0.0, 0.8944, 0.4472); }
+	else if (kind == 2) { N = vec3(0.7071, 0.0, -0.7071); T = vec3(0.7071, 0.0, 0.7071); B = vec3(0.0, 1.0, 0.0); }
+	else if (kind == 3) { N = vec3(-0.7071, 0.0, -0.7071); T = vec3(0.7071, 0.0, -0.7071); B = vec3(0.0, 1.0, 0.0); }
+	if (kind != 1)
+		N = normalize(N * n.z + T * n.x + B * n.y); // relief bumps in the surface's own frame
+	// Per-pixel noise for the shadow rays, anchored to the world: it scrolls with the ground instead of crawling over it.
+	vec2 rs = vec2(textureSize(u_HeightTexture, 0)) * px; // render px per game px
+	vec2 wq = floor(gl_FragCoord.xy - floor(u_Origin.xy * rs + 0.5));
+	float jitter = fract(52.9829189 * fract(dot(wq, vec2(0.06711056, 0.00583715))));
+	// Depth: ground depth of the pixel's foot relative to the screen center (0) and top edge (1).
+	float far = clamp((P.z - u_GameSize.y) / u_GameSize.y, 0.0, 1.0);
+	if (u_DepthDebug != 0) {
+		vec3 kc = kind == 0 ? vec3(0.3) : (kind == 1 ? vec3(1.0, 0.6, 0.2) : (kind == 2 ? vec3(0.3, 0.6, 1.0) : vec3(0.3, 1.0, 0.5)));
+		float nearness = 1.0 - clamp(P.z / (2.0 * u_GameSize.y), 0.0, 1.0); // bottom of the screen 1, top 0
+		FragColor = vec4(kc * (0.35 + 0.65 * clamp(hk.x / 128.0, 0.0, 1.0)) * (0.25 + 0.75 * nearness), 1.0);
+		return;
+	}
+
+	// Wet ground: water collects in the cracks (darker than their surroundings) and everywhere a little.
+	vec3 around = textureLod(u_AlbedoTexture, v_TexCoord, u_GI.y).rgb;
+	float wet = 0.0;
+	if (u_Wet.x > 0.0 && receiver > 0.5)
+		wet = u_Wet.x * clamp(0.45 + (dot(around, vec3(0.3, 0.59, 0.11)) - h0) * 6.0, 0.0, 1.0);
+	vec3 refl = vec3(0.0);
+
 	vec3 sum = vec3(0.0);
+	vec3 bounce = vec3(0.0);
 	float blocked = 0.0; // how much of the nearby light is shadowed: also dims the game's own lighting there
 	for (int i = 0; i < u_LightCount; i++) {
 		vec2 d = (p - u_LightPos[i].xy) * vec2(1.0, 1.6);
 		float x = dot(d, d) / (u_LightPos[i].z * u_LightPos[i].z);
+		vec3 L3 = vec3(0.0);
+		if (u_Depth.x > 0.0) {
+			// 3D: the pool sits on the ground under the light (not under its glow on screen); height counts a little.
+			L3 = worldPos(u_LightPos[i].xy, u_LightHeight[i].x);
+			vec3 V = L3 - P;
+			x = (V.x * V.x + 0.64 * V.z * V.z + 0.1 * V.y * V.y) / (u_LightPos[i].z * u_LightPos[i].z);
+		}
 		float a = max(1.0 - x, 0.0);
 		float f = u_LightPos[i].w * a * a / (1.0 + 6.0 * x);
 		float o = i < int(u_ShadowParams.x) ? (i < 4 ? occ[i] : (i < 8 ? occ2[i - 4] : occ3[i - 8])) * u_LightColor[i].w : 0.0;
-		// Relief: slopes facing the light brighten, slopes facing away darken (flat ground unchanged).
-		// Light ~48 game px up; screen y on the ground covers twice the distance (isometric).
-		vec3 ld = normalize(vec3((u_LightPos[i].xy - p) * vec2(1.0, 2.0), 48.0));
-		float shade = clamp(dot(n, ld) / (n.z * max(ld.z, 0.2)), 0.0, 2.5); // vs. flat ground: average brightness kept
+		float shade;
+		if (u_Depth.x > 0.0) {
+			vec3 ldir = normalize(L3 - P);
+			if (kind == 0)
+				shade = clamp(dot(N, ldir) / max(ldir.y, 0.2), 0.0, 2.5); // vs. flat ground: average brightness kept
+			else if (kind == 1)
+				shade = clamp((0.55 + 0.45 * dot(N, ldir)) / 0.75, 0.0, 1.4); // cards: wrapped, backlit ones keep some
+			else
+				shade = clamp(0.45 + 0.55 * dot(N, ldir), 0.0, 1.0) * 1.35; // walls: the facing side brightest, grazing still lit
+			o = 0.0;
+			if (u_Depth.y > 0.0 && i < int(u_Depth.w) && x < u_Depth2.y) // sticky shadow slots, faded in and out
+				o = traceShadow(P, L3, jitter, px) * u_Depth.y * u_LightColor[i].w; // out to reach x radius: also dims the game's own light
+		} else {
+			// Relief: slopes facing the light brighten, slopes facing away darken (flat ground unchanged).
+			// Light ~48 game px up; screen y on the ground covers twice the distance (isometric).
+			vec3 ld = normalize(vec3((u_LightPos[i].xy - p) * vec2(1.0, 2.0), 48.0));
+			shade = clamp(dot(n, ld) / (n.z * max(ld.z, 0.2)), 0.0, 2.5); // vs. flat ground: average brightness kept
+		}
 		// Relief shadows: march the brightness height toward the light; bumps shadow the cracks behind them, long
 		// when the light is low (far), none right under it. Height: up to 4 game px per relief unit.
 		if (relief > 0.0 && f > 0.003) {
@@ -147,6 +251,18 @@ void main()
 			shade *= 1.0 - 0.85 * rs;
 		}
 		sum += u_LightColor[i].rgb * f * (1.0 - o) * shade;
+		// Bounced light: reaches further than the direct pool and ignores shadows (it comes from all around).
+		float xb = x * u_GI.z;
+		float ab = max(1.0 - xb, 0.0);
+		bounce += u_LightColor[i].rgb * u_LightPos[i].w * ab * ab / (1.0 + 6.0 * xb);
+		// Reflection in wet ground: a streak below the light, mirrored about the ground under it (light ~40 game px
+		// up), wobbling with the surface texture.
+		if (wet > 0.0) {
+			vec2 rd = p - (u_LightPos[i].xy - vec2(0.0, 80.0));
+			rd.x += (h0 - dot(around, vec3(0.3, 0.59, 0.11))) * 30.0;
+			float rs = exp(-rd.x * rd.x / 70.0 - rd.y * rd.y / (900.0 * u_Wet.w * u_Wet.w));
+			refl += u_LightColor[i].rgb * min(u_LightPos[i].w, 1.5) * rs * (1.0 - o);
+		}
 		// Shadows read far beyond the bright pool (reach x radius): what they darken there is the game's own
 		// lighting, which is what makes them visible and long like under a real lamp.
 		blocked = max(blocked, min(u_LightPos[i].w, 1.0) * clamp(1.0 - x / (u_ShadowParams.z * u_ShadowParams.z), 0.0, 1.0) * o);
@@ -154,6 +270,10 @@ void main()
 	float m = max(sum.r, max(sum.g, sum.b));
 	vec3 light = sum / (m + 1e-4) * (m * 2.0 / (m + 1.0)); // 1 torch -> 1.0, many sources cap at 2.0
 	vec3 lit = albedo * light * (u_Lighting.x * 0.6);
+	if (u_GI.x > 0.0) { // tinted by the surroundings' color: grass throws green, a red carpet red
+		float bm = max(bounce.r, max(bounce.g, bounce.b));
+		lit += albedo * (bounce / (bm + 1e-4) * (bm * 2.0 / (bm + 1.0))) * min(around * 2.5, 1.0) * (u_GI.x * u_Lighting.x * 0.35);
+	}
 
 	// Darken the game's own image (gamma curve keeps highlights) so added light has room;
 	// emitters themselves stay bright.
@@ -170,7 +290,12 @@ void main()
 		contact = max(contact, u_Blobs[i].w * r * (2.0 - r)); // full under the feet, fading out softly
 	}
 	vec3 base = mix(dark, scene, emitter) * (1.0 - max(u_ShadowParams.y * blocked, contact * u_BlobStrength * receiver) * (1.0 - emitter));
-	FragColor = vec4((base + lit) * (1.0 - ao), 1.0);
+	// wet ground: darker, but light pools keep more (sheen)
+	vec3 color = (base * (1.0 - wet * u_Wet.y) + lit * (1.0 - wet * u_Wet.y * 0.5)) * (1.0 - ao);
+	color += refl * wet * u_Wet.z * 1.5; // the water reflects the light itself, not the ground's color
+	if (u_Depth.x > 0.0) // depth darkening: the far half of the screen fades toward black (lights keep some)
+		color *= 1.0 - u_Depth2.z * smoothstep(0.0, 1.0, far) * (1.0 - 0.5 * emitter);
+	FragColor = vec4(color, 1.0);
 }
 
 #endif

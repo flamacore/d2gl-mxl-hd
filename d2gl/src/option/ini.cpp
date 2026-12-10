@@ -217,6 +217,21 @@ void saveIni()
 		"ao_cavity=%.2f\n"
 		"ao_cavity_radius=%.1f\n"
 		"ao_blur=%.1f\n"
+		"; Bounced light (needs lighting): lit surfaces light their surroundings, tinted by their color. strength: 0-2, reach: 1-4 light radii.\n"
+		"gi=%s\n"
+		"gi_strength=%.2f\n"
+		"gi_reach=%.1f\n"
+		"; Wet floors while it rains (needs lighting). darken: 0-0.8, reflections: 0-3, length: 0.3-3.\n"
+		"wet=%s\n"
+		"wet_darken=%.2f\n"
+		"wet_reflections=%.2f\n"
+		"wet_length=%.2f\n"
+		"; Fake depth (needs lighting): 3D point lights; light shadows then trace every light through a height buffer.\n"
+		"; depth_shadow_lights: 1-48 strongest lights, depth_thickness: 4-96 game px (sprite depth, walls x3), depth_fog: 0-1.\n"
+		"depth=%s\n"
+		"depth_shadow_lights=%.0f\n"
+		"depth_thickness=%.0f\n"
+		"depth_fog=%.2f\n"
 		"; Shadows from the strongest lights. softness: light size in game px, height: light height in game px.\n"
 		"shadows=%s\n"
 		"shadows_strength=%.3f\n"
@@ -267,6 +282,17 @@ void saveIni()
 		App.ao.cavity.value,
 		App.ao.cavity_radius.value,
 		App.ao.blur.value,
+		boolString(App.gi.active),
+		App.gi.strength.value,
+		App.gi.reach.value,
+		boolString(App.wet.active),
+		App.wet.darken.value,
+		App.wet.reflections.value,
+		App.wet.length.value,
+		boolString(App.depth.active),
+		App.depth.lights.value,
+		App.depth.thickness.value,
+		App.depth.fog.value,
 		boolString(App.shadows.active),
 		App.shadows.strength.value,
 		App.shadows.softness.value,
@@ -427,6 +453,17 @@ void loadIni()
 		App.ao.cavity.value = getFloat("Graphic", "ao_cavity", App.ao.cavity);
 		App.ao.cavity_radius.value = getFloat("Graphic", "ao_cavity_radius", App.ao.cavity_radius);
 		App.ao.blur.value = getFloat("Graphic", "ao_blur", App.ao.blur);
+		App.gi.active = getBool("Graphic", "gi", App.gi.active);
+		App.gi.strength.value = getFloat("Graphic", "gi_strength", App.gi.strength);
+		App.gi.reach.value = getFloat("Graphic", "gi_reach", App.gi.reach);
+		App.wet.active = getBool("Graphic", "wet", App.wet.active);
+		App.wet.darken.value = getFloat("Graphic", "wet_darken", App.wet.darken);
+		App.wet.reflections.value = getFloat("Graphic", "wet_reflections", App.wet.reflections);
+		App.wet.length.value = getFloat("Graphic", "wet_length", App.wet.length);
+		App.depth.active = getBool("Graphic", "depth", App.depth.active);
+		App.depth.fog.value = getFloat("Graphic", "depth_fog", App.depth.fog);
+		App.depth.lights.value = getFloat("Graphic", "depth_shadow_lights", App.depth.lights);
+		App.depth.thickness.value = getFloat("Graphic", "depth_thickness", App.depth.thickness);
 		App.shadows.active = getBool("Graphic", "shadows", App.shadows.active);
 		App.shadows.strength.value = getFloat("Graphic", "shadows_strength", App.shadows.strength);
 		App.shadows.softness.value = getFloat("Graphic", "shadows_softness", App.shadows.softness);

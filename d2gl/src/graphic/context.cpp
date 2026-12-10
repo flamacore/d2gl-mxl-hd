@@ -251,7 +251,8 @@ Context::Context()
 			const auto hd_punch = (blend.second.second == BlendType::One_Zero) ? BlendType::One_Zero : BlendType::Zero_One;
 			// Opaque draws alpha-blend so soft sprite edges (shader alpha < 1) blend; everything else writes alpha 1.
 			const auto color = (blend.second.second == BlendType::One_Zero) ? BlendType::SAlpha_OneMinusSAlpha : blend.second.second;
-			game_pipeline_ci.attachment_blends.push_back({ color, BlendType::SAlpha_OneMinusSAlpha, BlendType::SAlpha_OneMinusSAlpha, hd_punch, color, BlendType::One_One_AlphaSet });
+			const auto height = (blend.second.second == BlendType::One_Zero) ? BlendType::SAlpha_OneMinusSAlpha : BlendType::Zero_One; // opaque only
+			game_pipeline_ci.attachment_blends.push_back({ color, BlendType::SAlpha_OneMinusSAlpha, BlendType::SAlpha_OneMinusSAlpha, hd_punch, color, BlendType::One_One_AlphaSet, height });
 		}
 		m_game_pipeline = Context::createPipeline(game_pipeline_ci);
 
@@ -312,6 +313,7 @@ Context::Context()
 			{ BindingType::Texture, "u_SceneTexture", TEXTURE_SLOT_PREFX, &m_prefx_texture },
 			{ BindingType::FBTexture, "u_AlbedoTexture", TEXTURE_SLOT_ALBEDO, &m_game_framebuffer, 4 },
 			{ BindingType::FBTexture, "u_EmissionTexture", TEXTURE_SLOT_EMISSION, &m_game_framebuffer, 5 },
+			{ BindingType::FBTexture, "u_HeightTexture", TEXTURE_SLOT_HEIGHT, &m_game_framebuffer, 6 },
 			{ BindingType::FBTexture, "u_ShadowTexture", TEXTURE_SLOT_SHADOW, &m_shadow_framebuffer, 0 },
 			{ BindingType::FBTexture, "u_ShadowTexture2", TEXTURE_SLOT_SHADOW2, &m_shadow_framebuffer, 1 },
 			{ BindingType::FBTexture, "u_ShadowTexture3", TEXTURE_SLOT_SHADOW3, &m_shadow_framebuffer, 2 },
@@ -529,14 +531,49 @@ void Context::renderThread(void* context)
 						ctx->m_lighting_data = light_data;
 					}
 					ctx->m_prefx_texture->fillFromBuffer(ctx->m_game_framebuffer); // scene copy: the pass rewrites attachment 0
-					ctx->m_game_framebuffer->getTexture(5)->bind(true); // force: sets the active unit for glGenerateMipmap
+					ctx->m_game_framebuffer->getTexture(4)->bind(true); // albedo: bounced light tint, puddles
 					glGenerateMipmap(GL_TEXTURE_2D);
+					ctx->m_game_framebuffer->getTexture(5)->bind(true); // force: sets the active unit for glGenerateMipmap
+					glGenerateMipmap(GL_TEXTURE_2D); // emission stays bound: PointLights::update reads it back
 
 					// Emission -> discrete point lights (cells of ~8 game px), shifted with the camera and lerped.
 					const glm::vec2 gs = glm::vec2(cmd->m_game_size);
 					const glm::vec2 shift = cmd->m_light_shift.z > 0.0f ? glm::vec2(cmd->m_light_shift.x, -cmd->m_light_shift.y) : glm::vec2(0.0f);
 					auto& pl = ctx->m_point_lights;
-					pl.update(3 + (int)log2f((float)RENDERSCALE()), gs, shift, App.lighting.smoothing.value, App.lighting.radius.value);
+					const bool traced = App.depth.active; // 3D: Light Shadows are traced through the height buffer
+					// 3D: a light's height above its ground point is that of the nearest caster sprite holding it whose foot is
+					// below (torch flame -> torch), else an assumed 32 px. Smoothed per light: pools and shadows never jump.
+					struct Caster { glm::vec2 lo, hi, foot; };
+					static std::vector<Caster> casters;
+					casters.clear();
+					if (traced) {
+						const Vertex* cv = ctx->m_vertices.data[frame_index].data() + command->draw.start;
+						for (uint32_t q = 0; q + 3 < command->draw.count / 6 * 4; q += 4) {
+							if (cv[q].flags.w >= 20)
+								continue; // wall footprint
+							Caster k = { glm::vec2(1e9f), glm::vec2(-1e9f), glm::vec2(cv[q].color2 & 0xFFFF, cv[q].color2 >> 16) - 16384.0f };
+							for (uint32_t v = q; v < q + 4; v++) {
+								const glm::vec2 p = { glm::detail::toFloat32(cv[v].position.x), glm::detail::toFloat32(cv[v].position.y) };
+								k.lo = glm::min(k.lo, p);
+								k.hi = glm::max(k.hi, p);
+							}
+							casters.push_back(k);
+						}
+					}
+					pl.update(3 + (int)log2f((float)RENDERSCALE()), gs, shift, App.lighting.smoothing.value, App.lighting.radius.value,
+						traced ? (int)App.depth.lights.value : 12, [&](glm::vec2 pos) {
+							const glm::vec2 ls = { pos.x, gs.y - pos.y }; // y down
+							float h = 32.0f;
+							bool found = false;
+							for (const auto& k : casters) {
+								const float dy = k.foot.y - ls.y;
+								if (ls.x >= k.lo.x && ls.x <= k.hi.x && ls.y >= k.lo.y && ls.y <= k.hi.y && dy > 30.0f && dy < 260.0f && (!found || dy < h)) {
+									h = dy;
+									found = true;
+								}
+							}
+							return h;
+						});
 
 					// Shadows of the strongest lights: every caster sprite is projected along the ground away from
 					// the light (projective, from its foot point and the light height), from SHADOW_SAMPLES points on
@@ -545,7 +582,7 @@ void Context::renderThread(void* context)
 					// ponytail: 12 shadowed lights (three RGBA8 masks, sticky slots chosen in PointLights), characters
 					// and walls don't receive.
 					constexpr int SHADOW_SAMPLES = 12;
-					const int shadowed = (App.shadows.active && command->draw.count) ? pl.shadowed : 0;
+					const int shadowed = (App.shadows.active && !traced && command->draw.count) ? pl.shadowed : 0;
 					if (shadowed) {
 						ctx->bindFrameBuffer(ctx->m_shadow_framebuffer, false);
 						FrameBuffer::setDrawBuffers(3);
@@ -644,11 +681,19 @@ void Context::renderThread(void* context)
 					ctx->m_lighting_pipeline->setUniformVec4f("u_GameSize", { gs, 0.0f, 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_AOParams", { App.ao.contact.value, App.ao.contact_length.value, App.ao.cavity.value, App.ao.cavity_radius.value });
 					ctx->m_lighting_pipeline->setUniform1f("u_AOBlur", App.ao.blur.value);
+					const float lod = 4.0f + log2f((float)RENDERSCALE()); // ~16 game px
+					ctx->m_lighting_pipeline->setUniformVec4f("u_GI", { App.gi.active ? App.gi.strength.value : 0.0f, lod, 1.0f / (App.gi.reach.value * App.gi.reach.value), 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Depth", { App.depth.active ? 1.0f : 0.0f, (traced && App.shadows.active) ? App.shadows.strength.value : 0.0f, App.depth.thickness.value, (traced && App.shadows.active) ? (float)pl.shadowed : 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Origin", { pl.origin, 0.0f, 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Depth2", { App.shadows.softness.value, App.shadows.reach.value * App.shadows.reach.value, App.depth.fog.value, 0.0f });
+					ctx->m_lighting_pipeline->setUniform1i("u_DepthDebug", App.depth.active && App.depth.debug ? 1 : 0);
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Wet", { App.wet.active ? ctx->m_wetness : 0.0f, App.wet.darken.value, App.wet.reflections.value, App.wet.length.value });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_ShadowParams", { (float)shadowed, App.shadows.strength.value, App.shadows.reach.value, App.lighting.relief.value });
 					ctx->m_lighting_pipeline->setUniform1i("u_LightCount", pl.count);
 					if (pl.count) {
 						ctx->m_lighting_pipeline->setUniformVec4fv("u_LightPos", pl.u_pos, pl.count);
 						ctx->m_lighting_pipeline->setUniformVec4fv("u_LightColor", pl.u_color, pl.count);
+						ctx->m_lighting_pipeline->setUniformVec4fv("u_LightHeight", pl.u_height, pl.count);
 					}
 					ctx->drawQuad();
 					ctx->bindPipeline(ctx->m_game_pipeline, command->index);
@@ -797,8 +842,9 @@ void Context::onResize(glm::uvec2 w_size, glm::uvec2 g_size, uint32_t bpp)
 				{ TEXTURE_SLOT_MAP, { 0.0f, 0.0f, 0.0f, 0.0f } },
 				{ TEXTURE_SLOT_MASK, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_R8, GL_RED } },
 				{ TEXTURE_SLOT_HDTEXT, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR } },
-				{ TEXTURE_SLOT_ALBEDO, { 0.0f, 0.0f, 0.0f, 0.0f } },
+				{ TEXTURE_SLOT_ALBEDO, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR_MIPMAP_LINEAR, GL_NEAREST } }, // mips: surroundings' color
 				{ TEXTURE_SLOT_EMISSION, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR }, { GL_RGBA16F, GL_RGBA } },
+				{ TEXTURE_SLOT_HEIGHT, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_NEAREST, GL_NEAREST }, { GL_RG16F, GL_RG } },
 			};
 		else
 			frambuffer_ci.attachments = { { TEXTURE_SLOT_GAME } };
@@ -917,7 +963,7 @@ void Context::onStageChange()
 				const bool valid = modules::MotionPrediction::Instance().worldScreenDelta(shift);
 				m_command_buffer[m_frame_index].m_light_shift = { (float)shift.x, (float)shift.y, valid ? 1.0f : 0.0f };
 				uint32_t casters = 0;
-				if (App.shadows.active && m_vertices.start + m_casters.size() < MAX_VERTICES) {
+				if ((App.shadows.active || App.depth.active) && m_vertices.start + m_casters.size() < MAX_VERTICES) {
 					casters = (uint32_t)m_casters.size();
 					memcpy(m_vertices.ptr, m_casters.data(), casters * sizeof(Vertex));
 				}
@@ -993,6 +1039,20 @@ void Context::beginFrame()
 	m_vertices.count = m_vertices.start = 0;
 	m_vertices.ptr = m_vertices.data[m_frame_index].data();
 	m_casters.clear();
+
+	{ // Wet floors: rain soaks the ground in a few seconds and it dries over half a minute; a new area starts dry.
+		const auto now = std::chrono::steady_clock::now();
+		const float dt = std::min(std::chrono::duration<float>(now - m_wet_time).count(), 0.25f);
+		m_wet_time = now;
+		const int level = App.game.screen == GameScreen::InGame ? *d2::level_no : -1;
+		const bool snow = level >= 109 && level <= 136; // ponytail: act 5 snow comes through the same particles; by level
+		const float target = (m_weather_vertices > 16 && !snow) ? 1.0f : 0.0f;
+		if (level != m_wet_level)
+			m_wetness = 0.0f;
+		m_wet_level = level;
+		m_wetness += (target - m_wetness) * std::min(dt / (target > m_wetness ? 4.0f : 25.0f), 1.0f);
+		m_weather_vertices = 0;
+	}
 
 	m_vertices_mod.count = 0;
 	m_vertices_mod.ptr = m_vertices_mod.data[m_frame_index].data();
@@ -1078,6 +1138,18 @@ void Context::addWallSegment(int orientation, glm::vec2 origin, float width)
 {
 	const bool left = orientation == 1 || orientation == 4 || orientation == 5 || orientation == 8;
 	const bool right = orientation == 2 || orientation == 3 || orientation == 6 || orientation == 9;
+	constexpr float LIFT = 4.0f;
+	// 3D lighting: the drawn vertices get their ground line; corners, pillars and trees stand as upright cards.
+	const bool card = orientation == 7 || orientation == 12 || orientation == 14;
+	if (m_wall_vstart != SIZE_MAX && (left || right || card)) {
+		Vertex* vb = m_vertices.data[m_frame_index].data();
+		for (Vertex* v = vb + m_wall_vstart; v < m_vertices.ptr; v++) {
+			const float x = glm::detail::toFloat32(v->position.x);
+			const float base = origin.y - LIFT - (card ? 0.0f : (left ? x - origin.x : origin.x + width - x) * 0.5f);
+			v->ground = { (int16_t)glm::clamp(base, -32000.0f, 32000.0f), (int16_t)(card ? 1 : (left ? 2 : 3)) };
+		}
+	}
+	m_wall_vstart = SIZE_MAX;
 	const size_t start = m_wall_start;
 	m_wall_start = SIZE_MAX;
 	if (start == SIZE_MAX)
@@ -1086,7 +1158,6 @@ void Context::addWallSegment(int orientation, glm::vec2 origin, float width)
 		m_casters.resize(start);
 		return;
 	}
-	constexpr float LIFT = 4.0f;
 	for (size_t i = start; i < m_casters.size(); i++) {
 		Vertex& v = m_casters[i];
 		const float x = glm::detail::toFloat32(v.position.x);
@@ -1117,6 +1188,7 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 		// Additive sprites: missiles and character overlays are spells (5 skipped: weather; 6: objects such as torches and
 		// water sheen, which only glow from bright cores). Unit-less ones are rain ripples on water: weather.
 		int cls = d2::currently_drawing_weather_particles ? 5 : App.game.draw_class;
+		m_weather_vertices += d2::currently_drawing_weather_particles ? 1 : 0;
 		if (cls == 1 && (m_current_blend_index & 3) == 2)
 			cls = !d2::currently_drawing_unit ? 5 : (d2::currently_drawing_unit->dwType == d2::UnitType::Object ? 6 : 1);
 		m_vertices.ptr->tex_ids.y |= cls << 8;
@@ -1124,6 +1196,7 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 	m_vertices.ptr->tex_ids.y |= (m_current_blend_index & 3) << 11; // all stages: the shader keeps UI translucency
 	m_vertices.ptr->flags = m_vertex_params.flags;
 	m_vertices.ptr->interp = { 0, 0, 0, 0 };
+	m_vertices.ptr->ground = { 0, 0 };
 	if (auto& ai = AnimInterp::Instance(); ai.cur) {
 		const glm::vec2 raw = { vertex->x, vertex->y };
 		ai.vertex(raw, { (float)((uint32_t)vertex->s >> m_vertex_params.tex_shift), (float)((uint32_t)vertex->t >> m_vertex_params.tex_shift) });
@@ -1133,6 +1206,8 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 		}
 	}
 	if (App.game.wall_orientation) {
+		if (m_wall_vstart == SIZE_MAX)
+			m_wall_vstart = m_vertices.ptr - m_vertices.data[m_frame_index].data();
 		const glm::vec2 p = { vertex->x - (float)offset.x, vertex->y - (float)offset.y };
 		App.game.wall_box = { glm::min(glm::vec2(App.game.wall_box), p), glm::max(glm::vec2(App.game.wall_box.z, App.game.wall_box.w), p) };
 		if (App.shadows.active && m_casters.size() < 120000) {
@@ -1144,7 +1219,10 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 
 	// Opaque unit/object sprites cast shadows; the foot point rides in color2 (unused by textured draws).
 	if (App.game.anchor_valid && App.game.draw_class == 1 && !d2::currently_drawing_weather_particles && m_current_blend_index == 0 && m_vertex_params.flags.y != 1 &&
-		App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World && m_casters.size() < 120000) {
+		App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World)
+		m_vertices.ptr->ground = { (int16_t)glm::clamp(App.game.draw_anchor.y - offset.y, -32000, 32000), 1 }; // upright card on its foot
+	if (App.game.anchor_valid && App.game.draw_class == 1 && !d2::currently_drawing_weather_particles && m_current_blend_index == 0 && m_vertex_params.flags.y != 1 &&
+		App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World && (App.shadows.active || App.depth.active) && m_casters.size() < 120000) {
 		m_casters.push_back(*m_vertices.ptr);
 		const glm::ivec2 foot = glm::clamp(App.game.draw_anchor - offset + 16384, 0, 65535);
 		m_casters.back().color2 = (uint32_t)foot.x | ((uint32_t)foot.y << 16);

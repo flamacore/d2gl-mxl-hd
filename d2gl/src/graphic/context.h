@@ -52,6 +52,7 @@ namespace d2gl {
 #define TEXTURE_SLOT_SHADOW 16
 #define TEXTURE_SLOT_SHADOW2 17
 #define TEXTURE_SLOT_SHADOW3 18
+#define TEXTURE_SLOT_HEIGHT 19
 
 #define TEXTURE_SLOT_LUT 11
 #define TEXTURE_SLOT_CURSOR 12
@@ -138,6 +139,11 @@ class Context {
 	VertexParams m_vertex_params;
 	glm::vec3 m_sprite_filter_data = { -1.0f, -1.0f, -1.0f };
 	glm::vec4 m_lighting_data = { -1.0f, -1.0f, -1.0f, -1.0f };
+	uint32_t m_weather_vertices = 0; // rain drawn this frame
+	float m_wetness = 0.0f;          // 0 dry .. 1 soaked
+	int m_wet_level = -1;
+	size_t m_wall_vstart = SIZE_MAX; // first vertex of the wall tile being drawn (ground lines filled in by addWallSegment)
+	std::chrono::steady_clock::time_point m_wet_time = std::chrono::steady_clock::now();
 
 	FrameMetrics m_frame;
 	LimiterMetrics m_limiter;

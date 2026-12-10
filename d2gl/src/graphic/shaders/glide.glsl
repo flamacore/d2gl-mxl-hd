@@ -25,6 +25,7 @@ layout(location = 3) in vec4 Color2;
 layout(location = 4) in ivec2 TexIds;
 layout(location = 5) in uvec4 Flags;
 layout(location = 6) in vec4 Interp; // animation interpolation: slot + 1, t * 10000, previous-frame texel xy
+layout(location = 7) in vec2 Ground; // 3D lighting: ground line below the vertex (game px, y down), kind
 
 uniform mat4 u_MVP;
 uniform vec4 u_Shadow; // x > 0: shadow pass (coverage per sample), yz: light ground point (game px), w: light height
@@ -37,6 +38,7 @@ flat out ivec2 v_TexIds;
 flat out uvec4 v_Flags;
 flat out vec2 v_InterpA; // x: history slot + 1 (0: off), y: blend progress toward the current frame
 out vec2 v_InterpP;      // texel in the previous frame
+out vec3 v_Ground;       // x: ground line, y: kind, z: vertex y (game px, y down)
 
 void main()
 {
@@ -69,6 +71,7 @@ void main()
 	v_Flags = Flags;
 	v_InterpA = vec2(Interp.x, Interp.y / 10000.0);
 	v_InterpP = Interp.zw;
+	v_Ground = vec3(Ground, Position.y);
 }
 
 // =============================================================
@@ -80,6 +83,7 @@ layout(location = 2) out vec4 FragColorMask;
 layout(location = 3) out vec4 FragColorHD;
 layout(location = 4) out vec4 FragColorAlbedo; // unlit surface color (lighting pass input)
 layout(location = 5) out vec4 FragColorEmit;   // additive draws = light emitters
+layout(location = 6) out vec4 FragHeight;      // 3D lighting: x: height above the ground (game px), y: kind
 
 layout(std140) uniform ubo_Colors {
 	vec4 u_Palette[256];
@@ -97,6 +101,7 @@ flat in ivec2 v_TexIds;
 flat in uvec4 v_Flags;
 flat in vec2 v_InterpA;
 in vec2 v_InterpP;
+in vec3 v_Ground;
 
 // v_TexIds.y: bits 0-3 log2(width), 4-7 log2(height), 8-10 class (0 ui, 1 sprite, 2 ground, 3 wall, 4 shadow),
 // 11-12 blend index (0 opaque, 1 multiply, 2 additive, 3 alpha).
@@ -350,6 +355,9 @@ void main()
 	bool glow = blend == 2 && max(FragColor.r, max(FragColor.g, FragColor.b)) > 0.15;
 	float surface = (cls_e == 1 && blend == 0) ? 0.2 : ((cls_e == 1 || glow) ? 0.0 : (cls_e == 3 ? 0.5 : 1.0));
 	FragColorEmit = vec4(FragColor.rgb * emit, surface);
+	// Height above the ground line and the surface kind: 0 floor, 1 upright card (units, props, pillars), 2/3 left/right
+	// wall. Only opaque draws write it (the blend state keeps it for the rest), with the art's alpha.
+	FragHeight = vec4(v_Ground.y > 0.5 ? max(v_Ground.x - v_Ground.z, 0.0) : 0.0, v_Ground.y, 0.0, FragColor.a);
 
 	FragColorMap = vec4(0.0);
 	if (v_Flags.w > 0u && v_Flags.w < 10u)

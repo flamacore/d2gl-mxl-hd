@@ -28,10 +28,11 @@ struct Vertex {
 	glm::vec<2, uint16_t> tex_ids;
 	glm::vec<4, uint8_t> flags;
 	glm::vec<4, int16_t> interp; // animation interpolation: history slot + 1 (0 off), t * 10000, previous-frame texel xy
+	glm::vec<2, int16_t> ground; // 3D lighting: x: ground line below this vertex (game px, y down), y: kind (0 floor, 1 card, 2/3 left/right wall)
 
 	static void enableAttribArray()
 	{
-		for (uint32_t i = 0; i <= 6; i++)
+		for (uint32_t i = 0; i <= 7; i++)
 			glEnableVertexAttribArray(i);
 	}
 
@@ -45,6 +46,8 @@ struct Vertex {
 		glVertexAttribIPointer(4, 2, GL_UNSIGNED_SHORT, sizeof(Vertex), (const void*)offsetof(Vertex, tex_ids));
 		glVertexAttribIPointer(5, 4, GL_UNSIGNED_BYTE, sizeof(Vertex), (const void*)offsetof(Vertex, flags));
 		glVertexAttribPointer(6, 4, GL_SHORT, GL_FALSE, sizeof(Vertex), (const void*)offsetof(Vertex, interp));
+		glEnableVertexAttribArray(7);
+		glVertexAttribPointer(7, 2, GL_SHORT, GL_FALSE, sizeof(Vertex), (const void*)offsetof(Vertex, ground));
 	}
 };
 
