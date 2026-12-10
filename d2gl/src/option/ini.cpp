@@ -198,9 +198,16 @@ void saveIni()
 		"sprite_filter_steer=%s\n\n"
 		"; hd2d: master switch of the HD-2D tab (false parks all of it, settings kept).\n"
 		"hd2d=%s\n"
-		"; persp: perspective camera over the world; persp_strength: 0.05-0.35 (1000 / camera distance in game px).\n"
+		"; persp: perspective camera over the world; persp_strength: 0.05-0.35 (1000 / camera distance in game px);\n"
+		"; persp_tilt: -0.9-0.9 (+ more top-down); persp_zoom: 0.9-1.4 (1 = flat game scale at the player).\n"
 		"persp=%s\n"
 		"persp_strength=%.3f\n"
+		"persp_tilt=%.3f\n"
+		"persp_zoom=%.3f\n"
+		"; dof: tilt-shift depth of field (needs taa); dof_blur: 0.5-8 game px; dof_focus: 0-300 game px kept sharp.\n"
+		"dof=%s\n"
+		"dof_blur=%.3f\n"
+		"dof_focus=%.3f\n"
 		"taa=%s\n"
 		"taa_blend=%.3f\n\n"
 		"; Dynamic lighting: glowing effects (spells, fire, auras) light the scene (glide only).\n"
@@ -286,6 +293,11 @@ void saveIni()
 		boolString(App.hd2d),
 		boolString(App.persp.active),
 		App.persp.strength.value,
+		App.persp.tilt.value,
+		App.persp.zoom.value,
+		boolString(App.dof.active),
+		App.dof.blur.value,
+		App.dof.focus.value,
 		boolString(App.taa.active),
 		App.taa.blend.value,
 		boolString(App.lighting.active),
@@ -468,6 +480,11 @@ void loadIni()
 		App.hd2d = getBool("Graphic", "hd2d", App.hd2d);
 		App.persp.active = getBool("Graphic", "persp", App.persp.active);
 		App.persp.strength.value = getFloat("Graphic", "persp_strength", App.persp.strength);
+		App.persp.tilt.value = getFloat("Graphic", "persp_tilt", App.persp.tilt);
+		App.persp.zoom.value = getFloat("Graphic", "persp_zoom", App.persp.zoom);
+		App.dof.active = getBool("Graphic", "dof", App.dof.active);
+		App.dof.blur.value = getFloat("Graphic", "dof_blur", App.dof.blur);
+		App.dof.focus.value = getFloat("Graphic", "dof_focus", App.dof.focus);
 		App.taa.blend.value = getFloat("Graphic", "taa_blend", App.taa.blend);
 
 		App.lighting.active = getBool("Graphic", "lighting", App.lighting.active);

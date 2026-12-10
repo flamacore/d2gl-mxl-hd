@@ -32,7 +32,8 @@ uniform mat4 u_MVP;
 uniform vec4 u_Shadow; // x > 0: shadow pass (coverage per sample), yz: light ground point (game px), w: light height
 uniform vec4 u_ShadowOwner; // xy: foot point of the sprite the light belongs to (casts no shadow from it), z: max length
 uniform vec2 u_Jitter;      // TAA: sub-pixel offset of the world this frame (NDC)
-uniform vec4 u_Persp;       // perspective: x camera distance D (game px, 0 off), y screen center x, z upward shift (game px)
+uniform vec4 u_Persp;       // perspective: x camera distance D (game px, 0 off), y screen center x, z upward shift (game px), w game height
+uniform vec4 u_PerspK;      // x height nearness kh, y depth nearness ky (tilt), z zoom
 
 out vec2 v_TexCoord;
 out vec4 v_Color1;
@@ -84,9 +85,11 @@ void main()
 	// perspective-correct. The lighting pass maps pixels back (perspToOrtho).
 	if (u_Persp.x > 0.0 && ((TexIds.y >> 8) & 7) != 0 && u_Shadow.x <= 0.0) {
 		float h = Ground.y > 0.5 ? max(Ground.x - Position.y, 0.0) : 0.0;
-		float c = (5.0 * h + 4.0 * Position.y) * 0.4472136;
+		float c = u_PerspK.x * h + u_PerspK.y * Position.y;
 		float wq = max((u_Persp.x - c) / u_Persp.x, 0.2);
 		vec2 s = vec2(u_Persp.y + (Position.x - u_Persp.y) / wq, Position.y / wq - u_Persp.z);
+		vec2 C = vec2(u_Persp.y, u_Persp.w * 0.5);
+		s = C + (s - C) * u_PerspK.z;
 		vec4 cp = u_MVP * vec4(s, 0.0, 1.0);
 		gl_Position = vec4(cp.xyz * wq, wq);
 	}

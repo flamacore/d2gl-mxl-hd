@@ -154,7 +154,15 @@ struct D2GLApp {
 	struct { // perspective camera over the world (glide): vertices projected from their fake 3D position
 		bool active = false;
 		Range<float> strength = { 0.15f, 0.05f, 0.35f }; // 1000 / camera distance (game px)
+		Range<float> tilt = { 0.0f, -0.9f, 0.9f };       // + more top-down: tall things lean more, depth converges less
+		Range<float> zoom = { 1.0f, 0.9f, 1.4f };        // 1 = the flat game's scale at the player
 	} persp;
+
+	struct { // tilt-shift depth of field on the lit world (needs TAA: runs on its resolved frame)
+		bool active = false;
+		Range<float> blur = { 3.0f, 0.5f, 8.0f };     // max blur radius (game px)
+		Range<float> focus = { 60.0f, 0.0f, 300.0f }; // depth around the player kept sharp (game px)
+	} dof;
 
 	struct { // temporal anti-aliasing of the lit world (glide): jittered frames blended along camera and unit motion
 		bool active = true;
@@ -280,22 +288,29 @@ struct D2GLApp {
 
 extern D2GLApp App;
 
-// Perspective camera (see the game vertex shader): { distance D (game px, 0 off), screen center x, upward shift that
-// keeps the player centred, game height }. Scale 1 at the top edge, growing toward the camera.
-inline glm::vec4 perspParams(glm::vec2 gs)
+// Perspective camera (see the game vertex shader). p: { distance D (game px, 0 off), screen center x, upward shift
+// that keeps the player centred, game height }; k: { height nearness kh, depth nearness ky, zoom }. Before the zoom
+// the scale is 1 at the top edge and grows toward the camera; the zoom is relative to the scale at the player.
+struct PerspCam { glm::vec4 p, k; };
+inline PerspCam perspCamera(glm::vec2 gs)
 {
 	if (!App.persp.active || App.game.screen != GameScreen::InGame)
-		return glm::vec4(0.0f);
-	const float D = 1000.0f / App.persp.strength.value, cy = gs.y * 0.5f;
-	return { D, gs.x * 0.5f, cy * (D / (D - 1.7888544f * cy) - 1.0f), gs.y };
+		return { glm::vec4(0.0f), { 0.0f, 0.0f, 1.0f, 0.0f } };
+	const float t = App.persp.tilt.value; // ponytail: a blend of D2's own 5:4 mix, not a true re-pitched camera (the art is pre-rendered)
+	const float kh = 2.2360680f * (1.0f + t), ky = 1.7888544f * (1.0f - 0.6f * t);
+	const float D = 1000.0f / App.persp.strength.value, cy = gs.y * 0.5f, fc = D / (D - ky * cy);
+	return { { D, gs.x * 0.5f, cy * (fc - 1.0f), gs.y }, { kh, ky, App.persp.zoom.value / fc, 0.0f } };
 }
 
 // Screen point (game px, y down) -> the flat-layout ground point under it (what the game picks and walks to).
-inline glm::vec2 perspScreenToGround(glm::vec2 s, glm::vec4 pp)
+inline glm::vec2 perspScreenToGround(glm::vec2 s, const PerspCam& cam)
 {
+	const glm::vec4 pp = cam.p, k = cam.k;
+	const glm::vec2 C = { pp.y, pp.w * 0.5f };
+	s = C + (s - C) / k.z;
 	const float D = pp.x, A = s.y + pp.z;
-	const float Y = A * D / (D + 1.7888544f * A);
-	const float f = D / (D - 1.7888544f * Y);
+	const float Y = A * D / (D + k.y * A);
+	const float f = D / (D - k.y * Y);
 	return { pp.y + (s.x - pp.y) / f, Y };
 }
 
@@ -303,16 +318,16 @@ inline glm::vec2 perspScreenToGround(glm::vec2 s, glm::vec4 pp)
 inline void applyHD2D()
 {
 	static bool parked = false;
-	static bool saved[6] = {};
-	bool* flags[6] = { &App.sprite_filter.active, &App.taa.active, &App.anim_interp.active, &App.lighting.active, &App.depth.active, &App.persp.active };
+	static bool saved[7] = {};
+	bool* flags[7] = { &App.sprite_filter.active, &App.taa.active, &App.anim_interp.active, &App.lighting.active, &App.depth.active, &App.persp.active, &App.dof.active };
 	if (!App.hd2d && !parked) {
-		for (int i = 0; i < 6; i++) {
+		for (int i = 0; i < 7; i++) {
 			saved[i] = *flags[i];
 			*flags[i] = false;
 		}
 		parked = true;
 	} else if (App.hd2d && parked) {
-		for (int i = 0; i < 6; i++)
+		for (int i = 0; i < 7; i++)
 			*flags[i] = saved[i];
 		parked = false;
 	}

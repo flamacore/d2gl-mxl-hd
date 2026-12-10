@@ -360,16 +360,34 @@ void Menu::draw()
 			ImGui::BeginDisabled(!App.hd2d);
 			childBegin("##hd1", true);
 				drawLabel("Image", m_colors[Color::Orange]);
-				if (ImGui::CollapsingHeader("Perspective Camera")) {
+				if (ImGui::CollapsingHeader("Perspective Camera##hdr")) {
 					drawCheckbox_m("Perspective Camera", App.persp.active, "Views the world through a perspective camera: near things larger, far things smaller, parallax while scrolling.", persp)
 						saveBool("Graphic", "persp", App.persp.active);
 					ImGui::BeginDisabled(!App.persp.active);
 						drawSlider_m(float, "", App.persp.strength, "%.3f", "", persp_strength)
 							saveFloat("Graphic", "persp_strength", App.persp.strength.value);
 						drawDescription("Strength: higher = closer camera, stronger perspective.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.persp.tilt, "%.2f", "", persp_tilt)
+							saveFloat("Graphic", "persp_tilt", App.persp.tilt.value);
+						drawDescription("Tilt: + looks more top-down (tall things lean more), - flatter (depth converges more).", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.persp.zoom, "%.2f", "", persp_zoom)
+							saveFloat("Graphic", "persp_zoom", App.persp.zoom.value);
+						drawDescription("Zoom: 1 = the original game's scale at your character; below 1 shows a little past the game's view at the top corners.", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
-				if (ImGui::CollapsingHeader("Sprite Filter")) {
+				if (ImGui::CollapsingHeader("Depth of Field##hdr")) {
+					drawCheckbox_m("Depth of Field", App.dof.active, "Tilt-shift blur of things far behind or in front of your character. Needs TAA.", dof)
+						saveBool("Graphic", "dof", App.dof.active);
+					ImGui::BeginDisabled(!App.dof.active);
+						drawSlider_m(float, "", App.dof.blur, "%.1f", "", dof_blur)
+							saveFloat("Graphic", "dof_blur", App.dof.blur.value);
+						drawDescription("Blur: strongest blur radius (game px).", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.dof.focus, "%.0f", "", dof_focus)
+							saveFloat("Graphic", "dof_focus", App.dof.focus.value);
+						drawDescription("Focus: depth around your character kept sharp (game px).", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Sprite Filter##hdr")) {
 					drawCheckbox_m("Sprite Filter", App.sprite_filter.active, "Edge-preserving denoise per sprite (floors strongest, UI untouched).", sprite_filter)
 						saveBool("Graphic", "sprite_filter", App.sprite_filter.active);
 					ImGui::BeginDisabled(!App.sprite_filter.active);
@@ -383,7 +401,7 @@ void Menu::draw()
 							saveBool("Graphic", "sprite_filter_steer", App.sprite_filter.steer);
 					ImGui::EndDisabled();
 				}
-				if (ImGui::CollapsingHeader("Temporal Anti-Aliasing")) {
+				if (ImGui::CollapsingHeader("Temporal Anti-Aliasing##hdr")) {
 					drawCheckbox_m("Temporal Anti-Aliasing", App.taa.active, "Blends sub-pixel shifted frames over time: finer edges, no shimmer while scrolling.", taa)
 						saveBool("Graphic", "taa", App.taa.active);
 					ImGui::BeginDisabled(!App.taa.active);
@@ -392,13 +410,13 @@ void Menu::draw()
 						drawDescription("Weight of each new frame (lower = smoother, more trailing).", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
-				if (ImGui::CollapsingHeader("Animation Smoothing")) {
+				if (ImGui::CollapsingHeader("Animation Smoothing##hdr")) {
 					drawCheckbox_m("Animation Smoothing", App.anim_interp.active, "Blend unit animation frames into each other between game ticks.", anim_interp)
 						saveBool("Graphic", "anim_interp", App.anim_interp.active);
 				}
 			childSeparator("##hd2");
 				drawLabel("Lighting", m_colors[Color::Orange]);
-				if (ImGui::CollapsingHeader("Dynamic Lighting")) {
+				if (ImGui::CollapsingHeader("Dynamic Lighting##hdr")) {
 					drawCheckbox_m("Dynamic Lighting", App.lighting.active, "Glowing effects (spells, fire, auras) light the scene.", lighting)
 						saveBool("Graphic", "lighting", App.lighting.active);
 					ImGui::BeginDisabled(!App.lighting.active);
@@ -420,7 +438,7 @@ void Menu::draw()
 					ImGui::EndDisabled();
 				}
 				ImGui::BeginDisabled(!App.lighting.active);
-				if (ImGui::CollapsingHeader("Surface Relief")) {
+				if (ImGui::CollapsingHeader("Surface Relief##hdr")) {
 					drawSlider_m(float, "", App.lighting.relief, "%.2f", "", lighting_relief)
 						saveFloat("Graphic", "lighting_relief", App.lighting.relief.value);
 					drawDescription("Floors: bumps catch the light.", m_colors[Color::Gray], 12);
@@ -428,7 +446,7 @@ void Menu::draw()
 						saveFloat("Graphic", "lighting_relief_objects", App.lighting.relief_objects.value);
 					drawDescription("Walls and characters: bumps catch the light.", m_colors[Color::Gray], 12);
 				}
-				if (ImGui::CollapsingHeader("Light Shadows")) {
+				if (ImGui::CollapsingHeader("Light Shadows##hdr")) {
 					drawCheckbox_m("Light Shadows", App.shadows.active, "Characters and objects cast soft shadows from nearby lights.", shadows)
 						saveBool("Graphic", "shadows", App.shadows.active);
 					ImGui::BeginDisabled(!App.shadows.active);
@@ -464,7 +482,7 @@ void Menu::draw()
 						drawDescription("Soft shadow right under characters' feet.", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
-				if (ImGui::CollapsingHeader("Ambient Occlusion")) {
+				if (ImGui::CollapsingHeader("Ambient Occlusion##hdr")) {
 					drawCheckbox_m("Enable AO", App.ao.active, "Shading under walls and props, and in cracks.", ao)
 						saveBool("Graphic", "ao", App.ao.active);
 					ImGui::BeginDisabled(!App.ao.active);
@@ -492,7 +510,7 @@ void Menu::draw()
 						drawDescription("Radius: wider picks up broader grooves (game px).", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
-				if (ImGui::CollapsingHeader("Bounced Light")) {
+				if (ImGui::CollapsingHeader("Bounced Light##hdr")) {
 					drawCheckbox_m("Enable Bounced Light", App.gi.active, "Lit surfaces light their surroundings, tinted by their color.", gi)
 						saveBool("Graphic", "gi", App.gi.active);
 					ImGui::BeginDisabled(!App.gi.active);
@@ -504,7 +522,7 @@ void Menu::draw()
 						drawDescription("Reach, in light radii.", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
-				if (ImGui::CollapsingHeader("Wet Floors")) {
+				if (ImGui::CollapsingHeader("Wet Floors##hdr")) {
 					drawCheckbox_m("Enable Wet Floors", App.wet.active, "Ground gets wet while it rains and reflects lights.", wet)
 						saveBool("Graphic", "wet", App.wet.active);
 					ImGui::BeginDisabled(!App.wet.active);
@@ -519,7 +537,7 @@ void Menu::draw()
 						drawDescription("Length of the reflection streaks.", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
-				if (ImGui::CollapsingHeader("Ground Mist")) {
+				if (ImGui::CollapsingHeader("Ground Mist##hdr")) {
 					drawCheckbox_m("Enable Ground Mist", App.fog.active, "A low, drifting cloud layer at the far edges; characters, walls and spells stick out of it.", fog)
 						saveBool("Graphic", "fog", App.fog.active);
 					ImGui::BeginDisabled(!App.fog.active);
@@ -534,7 +552,7 @@ void Menu::draw()
 						drawDescription("Where it starts: lower reaches closer to the middle of the screen.", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
-				if (ImGui::CollapsingHeader("3D Depth")) {
+				if (ImGui::CollapsingHeader("3D Depth##hdr")) {
 					drawCheckbox_m("3D Point Lights", App.depth.active, "Fake depth from sprite feet and wall bases: pools under lights, walls lit on the facing side, Light Shadows traced for every light.", depth)
 						saveBool("Graphic", "depth", App.depth.active);
 					ImGui::BeginDisabled(!App.depth.active);

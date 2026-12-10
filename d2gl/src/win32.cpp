@@ -314,11 +314,11 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 			// Perspective: over the world, the game gets the flat-layout ground point under the pointer (it picks and
 			// walks there); the cursor is drawn shifted back under the pointer. Not over the bottom bar or side panels.
 			App.game.cursor_shift = { 0.0f, 0.0f };
-			if (const glm::vec4 pp = perspParams(glm::vec2(App.game.size)); pp.x > 0.0f && !d2::isEscMenuOpen()) {
+			if (const PerspCam cam = perspCamera(glm::vec2(App.game.size)); cam.p.x > 0.0f && !d2::isEscMenuOpen()) {
 				const glm::vec2 gs = glm::vec2(App.game.size);
 				const bool panel = ((App.game.screen_panels & 1) && x >= gs.x * 0.5f) || ((App.game.screen_panels & 2) && x < gs.x * 0.5f);
 				if (y < gs.y - 64.0f && !panel) {
-					const glm::vec2 o = perspScreenToGround({ (float)x, (float)y }, pp);
+					const glm::vec2 o = perspScreenToGround({ (float)x, (float)y }, cam);
 					App.game.cursor_shift = { (float)x - o.x, (float)y - o.y };
 					x = glm::clamp((int)std::round(o.x), 0, (int)gs.x);
 					y = glm::clamp((int)std::round(o.y), 0, (int)gs.y);

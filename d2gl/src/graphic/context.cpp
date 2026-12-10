@@ -468,7 +468,8 @@ void Context::renderThread(void* context)
 			const glm::vec2 rs = glm::vec2(cmd->m_game_size * RENDERSCALE());
 			ctx->setJitter(taa_now ? glm::vec2(halton(k, 2) - 0.5f, halton(k, 3) - 0.5f) * 2.0f / rs : glm::vec2(0.0f));
 			const glm::vec2 gs = glm::vec2(cmd->m_game_size);
-			ctx->setPersp(perspParams(gs));
+			const PerspCam cam = perspCamera(gs);
+			ctx->setPersp(cam.p, cam.k);
 		}
 
 		for (uint32_t i = 0; i < cmd->m_count; i++) {
@@ -714,7 +715,9 @@ void Context::renderThread(void* context)
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Origin", { pl.origin, 0.0f, 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Depth2", { App.shadows.softness.value, App.shadows.reach.value * App.shadows.reach.value, App.depth.fog.value, App.lighting.relief_objects.value });
 					ctx->m_lighting_pipeline->setUniform1i("u_DepthDebug", App.depth.active && App.depth.debug ? 1 : 0);
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Persp", perspParams(gs));
+					const PerspCam cam = perspCamera(gs);
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Persp", cam.p);
+					ctx->m_lighting_pipeline->setUniformVec4f("u_PerspK", cam.k);
 					static const auto fog_t0 = std::chrono::steady_clock::now(); // the mist drifts in real time
 					const float fog_t = std::chrono::duration<float>(std::chrono::steady_clock::now() - fog_t0).count();
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Fog", { App.fog.active ? App.fog.density.value : 0.0f, App.fog.height.value, fog_t, App.fog.start.value });
@@ -740,14 +743,21 @@ void Context::renderThread(void* context)
 					ctx->bindPipeline(ctx->m_taa_pipeline);
 					ctx->m_taa_pipeline->setUniformVec4f("u_TAA", { cmd->m_light_shift.x / gs.x, -cmd->m_light_shift.y / gs.y, App.taa.blend.value, valid ? 1.0f : 0.0f });
 					ctx->m_taa_pipeline->setUniformVec4f("u_TAAMotion", { 1.0f / gs.x, 1.0f / gs.y, 0.0f, 0.0f });
-					ctx->m_taa_pipeline->setUniformVec4f("u_Persp", perspParams(gs));
+					const PerspCam cam = perspCamera(gs);
+					ctx->m_taa_pipeline->setUniformVec4f("u_Persp", cam.p);
+					ctx->m_taa_pipeline->setUniformVec4f("u_PerspK", cam.k);
+					ctx->m_taa_pipeline->setUniformVec4f("u_DOF", glm::vec4(0.0f));
 					ctx->drawQuad();
 					ctx->m_taa_history->fillFromBuffer(ctx->m_taa_framebuffer);
 					// the result replaces the game image; FrameBuffer's binding cache still holds the TAA framebuffer
 					glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ctx->m_game_framebuffer->getId());
 					const GLenum att0 = GL_COLOR_ATTACHMENT0;
 					glDrawBuffers(1, &att0);
-					glBlitFramebuffer(0, 0, rs.x, rs.y, 0, 0, rs.x, rs.y, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+					if (App.dof.active) { // depth of field drawn from the resolved frame (history stays sharp)
+						ctx->m_taa_pipeline->setUniformVec4f("u_DOF", { App.dof.blur.value, App.dof.focus.value, 120.0f, 1.0f });
+						ctx->drawQuad();
+					} else
+						glBlitFramebuffer(0, 0, rs.x, rs.y, 0, 0, rs.x, rs.y, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 					glBindFramebuffer(GL_FRAMEBUFFER, ctx->m_taa_framebuffer->getId());
 					ctx->bindFrameBuffer(ctx->m_game_framebuffer, false);
 					ctx->m_taa_valid = true;
@@ -1013,14 +1023,18 @@ void Context::onShaderChange()
 }
 
 // glProgramUniform (GL 4.1): Pipeline::setUniform* would bind the game program at blend index 0 mid-frame
-void Context::setPersp(glm::vec4 p)
+void Context::setPersp(glm::vec4 p, glm::vec4 k)
 {
 	if (!glProgramUniform4f)
 		return;
-	if (m_persp_loc == -2)
+	if (m_persp_loc == -2) {
 		m_persp_loc = glGetUniformLocation(m_game_pipeline->getId(), "u_Persp");
+		m_perspk_loc = glGetUniformLocation(m_game_pipeline->getId(), "u_PerspK");
+	}
 	if (m_persp_loc >= 0)
 		glProgramUniform4f(m_game_pipeline->getId(), m_persp_loc, p.x, p.y, p.z, p.w);
+	if (m_perspk_loc >= 0)
+		glProgramUniform4f(m_game_pipeline->getId(), m_perspk_loc, k.x, k.y, k.z, k.w);
 }
 
 void Context::setJitter(glm::vec2 ndc)

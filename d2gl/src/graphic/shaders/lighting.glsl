@@ -50,6 +50,7 @@ uniform vec4 u_Depth;               // x: 3D lighting on, y: traced shadow stren
 uniform vec4 u_Depth2;              // x: light size (game px, soft shadows), y: shadow reach^2 (light radii), z: depth darkening, w: relief of walls and characters
 uniform int u_DepthDebug;
 uniform vec4 u_Persp;               // perspective camera: x distance D (game px, 0 off), y center x, z upward shift, w game height
+uniform vec4 u_PerspK;              // x height nearness kh, y depth nearness ky, z zoom
 uniform vec4 u_Fog;                 // ground mist: x density (0 off), y layer height (game px), z time (s), w start (0 center, 1 far edge)
 
 in vec2 v_TexCoord;
@@ -70,25 +71,29 @@ float reliefHeight(vec2 uv, float h0)
 vec3 worldPos(vec2 s, float h) { return vec3(s.x, h, 2.0 * (s.y - h)); }
 
 // Perspective camera (see the game vertex shader): flat-layout screen point s at height h <-> perspective screen
-// (game px, y up here; Y below is y down). Nearness c = (5 h + 4 Y) / sqrt(5), scale f = D / (D - c),
-// screen = (cx + (x - cx) f, Y f - shift).
+// (game px, y up here; Y below is y down). Nearness c = kh h + ky Y (tilt sets kh, ky), scale f = D / (D - c),
+// screen = (cx + (x - cx) f, Y f - shift), then zoomed about the screen centre.
 vec2 orthoToPersp(vec2 s, float h)
 {
 	if (u_Persp.x <= 0.0)
 		return s;
 	float Y = u_Persp.w - s.y;
-	float f = u_Persp.x / max(u_Persp.x - (5.0 * h + 4.0 * Y) * 0.4472136, 0.2 * u_Persp.x);
-	return vec2(u_Persp.y + (s.x - u_Persp.y) * f, u_Persp.w - (Y * f - u_Persp.z));
+	float f = u_Persp.x / max(u_Persp.x - u_PerspK.x * h - u_PerspK.y * Y, 0.2 * u_Persp.x);
+	vec2 q = vec2(u_Persp.y + (s.x - u_Persp.y) * f, u_Persp.w - (Y * f - u_Persp.z));
+	vec2 C = vec2(u_Persp.y, u_Persp.w * 0.5);
+	return C + (q - C) * u_PerspK.z;
 }
 
 vec2 perspToOrtho(vec2 s, float h)
 {
 	if (u_Persp.x <= 0.0)
 		return s;
+	vec2 C = vec2(u_Persp.y, u_Persp.w * 0.5);
+	s = C + (s - C) / u_PerspK.z;
 	float D = u_Persp.x;
 	float A = u_Persp.w - s.y + u_Persp.z;
-	float Y = A * (D - 2.2360680 * h) / (D + 1.7888544 * A);
-	float f = D / (D - (5.0 * h + 4.0 * Y) * 0.4472136);
+	float Y = A * (D - u_PerspK.x * h) / (D + u_PerspK.y * A);
+	float f = D / (D - u_PerspK.x * h - u_PerspK.y * Y);
 	return vec2(u_Persp.y + (s.x - u_Persp.y) / f, u_Persp.w - Y);
 }
 
