@@ -237,6 +237,36 @@ void uiDrawEnd()
 	App.context->onStageChange();
 }
 
+// TAA: how far the unit being drawn moved on screen since the last frame (game px, camera scroll included).
+// (0, 0) means unknown: the pixel then follows the camera like the static world. A unit standing still on screen
+// (the player while the camera follows) gets a tiny non-zero motion so it isn't treated as world.
+static glm::vec2 unitMotion(glm::ivec2 pos)
+{
+	struct Track {
+		glm::ivec2 prev = { 0, 0 }, pos = { 0, 0 };
+		uint32_t frame = 0;
+		bool valid = false;
+	};
+	static std::unordered_map<const void*, Track> tracks;
+	if (!App.taa.active || !currently_drawing_unit || App.game.draw_stage != DrawStage::World || App.game.screen != GameScreen::InGame)
+		return { 0.0f, 0.0f };
+	const uint32_t f = App.context->getFrameCount();
+	if (tracks.size() > 4096)
+		for (auto it = tracks.begin(); it != tracks.end();)
+			it = it->second.frame + 2 < f ? tracks.erase(it) : std::next(it);
+	Track& t = tracks[currently_drawing_unit];
+	if (t.frame != f) { // first layer of the unit this frame; the others share its anchor
+		t.valid = t.frame != 0 && t.frame + 1 == f;
+		t.prev = t.pos;
+		t.pos = pos;
+		t.frame = f;
+	}
+	if (!t.valid)
+		return { 0.0f, 0.0f };
+	const glm::vec2 d = glm::vec2(t.pos - t.prev);
+	return (d.x == 0.0f && d.y == 0.0f) ? glm::vec2(1.0f / 16.0f, 0.0f) : d;
+}
+
 // Unit layers (body parts, gear) start animation interpolation tracking; the previous frame's pixels are
 // queued into their history slot of the glide texture array.
 static void interpBegin(CellContext* cell, glm::ivec2 pos)
@@ -283,6 +313,7 @@ void __stdcall drawImageHooked(CellContext* cell, int x, int y, uint32_t gamma, 
 	if (modules::HDText::Instance().drawImage(cell, x, y, draw_mode)) {
 		const auto pos = modules::MotionPrediction::Instance().drawImage(x, y, D2DrawFn::Image, gamma, draw_mode);
 		App.game.draw_anchor = pos;
+		App.game.draw_motion = unitMotion(pos);
 		App.game.anchor_valid = true;
 		interpBegin(cell, pos);
 		drawImage(cell, pos.x, pos.y, gamma, draw_mode, palette);
@@ -309,6 +340,7 @@ void __stdcall drawShiftedImageHooked(CellContext* cell, int x, int y, uint32_t 
 	if (modules::HDText::Instance().drawShiftedImage(cell, x, y)) {
 		auto pos = modules::MotionPrediction::Instance().drawImage(x, y, D2DrawFn::ShiftedImage);
 		App.game.draw_anchor = pos;
+		App.game.draw_motion = unitMotion(pos);
 		App.game.anchor_valid = true;
 		interpBegin(cell, pos);
 		drawShiftedImage(cell, pos.x, pos.y, gamma, draw_mode, global_palette_shift);

@@ -1,0 +1,72 @@
+/*
+	Temporal anti-aliasing of the lit world (glide): every frame is rendered with a sub-pixel jitter and blended
+	into a history buffer that follows the camera scroll. History is clipped to the current frame's local color
+	range (YCoCg variance box), so anything that moved or changed is taken from the current frame instead of
+	smearing.
+*/
+
+#ifdef VERTEX
+
+layout(location = 0) in vec2 Position;
+layout(location = 1) in vec2 TexCoord;
+
+uniform mat4 u_MVP;
+
+out vec2 v_TexCoord;
+
+void main()
+{
+	gl_Position = u_MVP * vec4(Position, 0.0, 1.0);
+	v_TexCoord = TexCoord;
+}
+
+// =============================================================
+#elif FRAGMENT
+
+layout(location = 0) out vec4 FragColor;
+
+uniform sampler2D u_Texture; // current frame (jittered)
+uniform sampler2D u_History; // previous result, RGBA16F
+uniform vec4 u_TAA;          // xy: uv the world moved since the last frame, z: weight of the current frame, w: 1 = history valid
+uniform vec4 u_TAAMotion;    // xy: 1 / game size
+in vec2 v_TexCoord;
+
+uniform sampler2D u_Motion;  // xy: game px a unit's pixel moved since the last frame (y down), 0: static world
+
+vec3 toYCoCg(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
+vec3 toRGB(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+
+void main()
+{
+	vec2 ts = 1.0 / vec2(textureSize(u_Texture, 0));
+	vec3 cur = toYCoCg(texture(u_Texture, v_TexCoord).rgb);
+	vec3 m1 = vec3(0.0), m2 = vec3(0.0);
+	for (int y = -1; y <= 1; y++)
+		for (int x = -1; x <= 1; x++) {
+			vec3 s = toYCoCg(texture(u_Texture, v_TexCoord + vec2(x, y) * ts).rgb);
+			m1 += s;
+			m2 += s * s;
+		}
+	m1 /= 9.0;
+	vec3 sigma = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
+
+	vec2 m = texture(u_Motion, v_TexCoord).xy;
+	vec2 huv = v_TexCoord - (any(notEqual(m, vec2(0.0))) ? vec2(m.x, -m.y) * u_TAAMotion.xy : u_TAA.xy);
+	if (u_TAA.w < 0.5 || any(lessThan(huv, vec2(0.0))) || any(greaterThan(huv, vec2(1.0)))) {
+		FragColor = vec4(toRGB(cur), 1.0);
+		return;
+	}
+	vec3 hist = toYCoCg(texture(u_History, huv).rgb);
+
+	// clip the history toward the box centre (keeps its hue, unlike a per-channel clamp)
+	vec3 ext = 1.25 * sigma + 1.0 / 255.0;
+	vec3 v = hist - m1;
+	vec3 a = abs(v / ext);
+	float mx = max(a.x, max(a.y, a.z));
+	if (mx > 1.0)
+		hist = m1 + v / mx;
+
+	FragColor = vec4(toRGB(mix(hist, cur, u_TAA.z)), 1.0);
+}
+
+#endif

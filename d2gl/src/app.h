@@ -94,6 +94,7 @@ struct D2GLApp {
 		int wall_orientation = 0; // DT1 orientation of the wall tile being drawn (0: none)
 		glm::vec4 wall_box = { 1e9f, 1e9f, -1e9f, -1e9f }; // drawn bbox of that tile (game px)
 		glm::ivec2 draw_anchor = { 0, 0 };
+		glm::vec2 draw_motion = { 0.0f, 0.0f }; // TAA: screen motion of the drawn unit since the last frame (0: static world)
 		glm::uvec2 tex_size = { 1024, 512 };
 		glm::vec2 tex_scale = { 1.0f, 1.0f };
 	} game;
@@ -142,7 +143,13 @@ struct D2GLApp {
 		bool active = true;
 		Range<float> strength = { 0.7f, 0.0f, 1.0f };
 		Range<float> sigma = { 0.12f, 0.02f, 0.5f };
+		bool steer = true; // steering kernel regression instead of xBR + bilateral
 	} sprite_filter;
+
+	struct { // temporal anti-aliasing of the lit world (glide): jittered frames blended along camera and unit motion
+		bool active = true;
+		Range<float> blend = { 0.1f, 0.04f, 0.5f }; // weight of the current frame
+	} taa;
 
 	struct {
 		bool active = true;

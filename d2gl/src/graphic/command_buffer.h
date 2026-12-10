@@ -10,6 +10,7 @@ enum class CommandType {
 	DrawIndexed,
 	PreFx,
 	Lighting,
+	TAA,
 	DrawModInGame,
 	Submit,
 	TakeScreenShot,

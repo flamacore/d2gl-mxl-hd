@@ -53,6 +53,9 @@ namespace d2gl {
 #define TEXTURE_SLOT_SHADOW2 17
 #define TEXTURE_SLOT_SHADOW3 18
 #define TEXTURE_SLOT_HEIGHT 19
+#define TEXTURE_SLOT_MOTION 20
+#define TEXTURE_SLOT_TAA 21
+#define TEXTURE_SLOT_TAA_OUT 22
 
 #define TEXTURE_SLOT_LUT 11
 #define TEXTURE_SLOT_CURSOR 12
@@ -137,7 +140,7 @@ class Context {
 	Vertices<VertexMod, MAX_VERTICES_MOD, MAX_FRAME_LATENCY> m_vertices_ingame;
 	Vertices<VertexMod, MAX_VERTICES_MOD, 1> m_vertices_late;
 	VertexParams m_vertex_params;
-	glm::vec3 m_sprite_filter_data = { -1.0f, -1.0f, -1.0f };
+	glm::vec4 m_sprite_filter_data = { -1.0f, -1.0f, -1.0f, -1.0f };
 	glm::vec4 m_lighting_data = { -1.0f, -1.0f, -1.0f, -1.0f };
 	uint32_t m_weather_vertices = 0; // rain drawn this frame
 	float m_wetness = 0.0f;          // 0 dry .. 1 soaked
@@ -184,6 +187,12 @@ class Context {
 	std::unique_ptr<Texture> m_prefx_texture;
 	std::unique_ptr<Pipeline> m_prefx_pipeline;
 	std::unique_ptr<Pipeline> m_lighting_pipeline;
+	std::unique_ptr<Pipeline> m_taa_pipeline;
+	std::unique_ptr<FrameBuffer> m_taa_framebuffer; // resolve target, RGBA16F
+	std::unique_ptr<Texture> m_taa_history;         // last resolve, RGBA16F
+	bool m_taa_valid = false;
+	GLint m_jitter_loc = -2;
+	void setJitter(glm::vec2 ndc);
 	PointLights m_point_lights;
 	std::unique_ptr<FrameBuffer> m_shadow_framebuffer;
 	std::vector<Vertex> m_casters; // world sprites that cast shadows this frame (color2 = packed foot point)

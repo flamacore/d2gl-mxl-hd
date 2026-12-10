@@ -26,10 +26,12 @@ layout(location = 4) in ivec2 TexIds;
 layout(location = 5) in uvec4 Flags;
 layout(location = 6) in vec4 Interp; // animation interpolation: slot + 1, t * 10000, previous-frame texel xy
 layout(location = 7) in vec2 Ground; // 3D lighting: ground line below the vertex (game px, y down), kind
+layout(location = 8) in vec2 Motion; // TAA: unit screen motion (1/16 game px), 0: static world
 
 uniform mat4 u_MVP;
 uniform vec4 u_Shadow; // x > 0: shadow pass (coverage per sample), yz: light ground point (game px), w: light height
 uniform vec4 u_ShadowOwner; // xy: foot point of the sprite the light belongs to (casts no shadow from it), z: max length
+uniform vec2 u_Jitter;      // TAA: sub-pixel offset of the world this frame (NDC)
 
 out vec2 v_TexCoord;
 out vec4 v_Color1;
@@ -39,6 +41,7 @@ flat out uvec4 v_Flags;
 flat out vec2 v_InterpA; // x: history slot + 1 (0: off), y: blend progress toward the current frame
 out vec2 v_InterpP;      // texel in the previous frame
 out vec3 v_Ground;       // x: ground line, y: kind, z: vertex y (game px, y down)
+flat out vec2 v_Motion;
 
 void main()
 {
@@ -72,6 +75,8 @@ void main()
 	v_InterpA = vec2(Interp.x, Interp.y / 10000.0);
 	v_InterpP = Interp.zw;
 	v_Ground = vec3(Ground, Position.y);
+	v_Motion = Motion / 16.0;
+	gl_Position.xy += u_Jitter * gl_Position.w;
 }
 
 // =============================================================
@@ -84,6 +89,7 @@ layout(location = 3) out vec4 FragColorHD;
 layout(location = 4) out vec4 FragColorAlbedo; // unlit surface color (lighting pass input)
 layout(location = 5) out vec4 FragColorEmit;   // additive draws = light emitters
 layout(location = 6) out vec4 FragHeight;      // 3D lighting: x: height above the ground (game px), y: kind
+layout(location = 7) out vec4 FragMotion;      // TAA: xy unit screen motion (game px), 0: static world
 
 layout(std140) uniform ubo_Colors {
 	vec4 u_Palette[256];
@@ -92,7 +98,7 @@ layout(std140) uniform ubo_Colors {
 
 uniform sampler2DArray u_Texture;
 uniform vec4 u_Shadow;
-uniform vec4 u_SpriteFilter; // x: strength (0 = off), y: 1 / (2 * sigma^2), z: additive effect brightness
+uniform vec4 u_SpriteFilter; // x: strength (0 = off), y: 1 / (2 * sigma^2), z: additive effect brightness, w: 1 = steering kernel
 
 in vec2 v_TexCoord;
 in vec4 v_Color1;
@@ -102,6 +108,7 @@ flat in uvec4 v_Flags;
 flat in vec2 v_InterpA;
 in vec2 v_InterpP;
 in vec3 v_Ground;
+flat in vec2 v_Motion;
 
 // v_TexIds.y: bits 0-3 log2(width), 4-7 log2(height), 8-10 class (0 ui, 1 sprite, 2 ground, 3 wall, 4 shadow),
 // 11-12 blend index (0 opaque, 1 multiply, 2 additive, 3 alpha).
@@ -156,6 +163,65 @@ vec4 nev(vec4 a, vec4 b) { return vec4(notEqual(a, b)); }
 vec4 wdist(vec4 a, vec4 b, vec4 c, vec4 d, vec4 e, vec4 f, vec4 g, vec4 h) { return df(a, b) + df(a, c) + df(d, e) + df(d, f) + 4.0 * df(g, h); }
 float cdf(vec4 a, vec4 b) { vec4 d = abs(a - b); return d.r + d.g + d.b + d.a; }
 
+// Steering kernel regression (Takeda, Farsiu & Milanfar 2007) on the 5x5 texels in T: the local structure
+// tensor gives the edge direction and how straight it is; a Gaussian stretched along the edge and narrow across
+// it averages grit away without crossing edges, and its subtexel placement draws straight lines as straight
+// anti-aliased lines at the render scale. A second, robust pass weighs colors against the first estimate.
+vec3 steerSample(vec2 tpf, ivec2 tp, float amount, bool ckey, bool soft, out float coverage)
+{
+	vec2 fp = tpf - vec2(tp) + 2.0;      // sample point in T's frame (texel k centre at (k % 5, k / 5) + 0.5)
+	float v[25];
+	for (int k = 0; k < 25; k++)
+		v[k] = dot(T[k].rgb, vec3(0.2126, 0.7152, 0.0722)) + 0.6 * T[k].a; // premultiplied luma + silhouette
+	float jxx = 0.0, jxy = 0.0, jyy = 0.0;
+	for (int y = 1; y <= 3; y++)
+		for (int x = 1; x <= 3; x++) {
+			int k = y * 5 + x;
+			vec2 g = 0.5 * vec2(v[k + 1] - v[k - 1], v[k + 5] - v[k - 5]);
+			vec2 d = vec2(x, y) + 0.5 - fp;
+			float w = exp(-0.5 * dot(d, d));
+			jxx += w * g.x * g.x; jxy += w * g.x * g.y; jyy += w * g.y * g.y;
+		}
+	float tr = jxx + jyy;
+	float coh = sqrt((jxx - jyy) * (jxx - jyy) + 4.0 * jxy * jxy) / (tr + 1e-4); // 0 flat or corner, 1 straight edge
+	float th = 0.5 * atan(2.0 * jxy, jxx - jyy + 1e-9);
+	vec2 across = vec2(cos(th), sin(th));
+	float dl = clamp(max(fwidth(tpf.x), fwidth(tpf.y)), 0.05, 1.0);
+	float base = mix(0.5, 1.0, amount);
+	float sc = max(mix(base, 0.42, coh), 0.45 * dl); // across the edge: stays crisp
+	float sa = mix(base, 1.0 + 1.4 * amount, coh);    // along it: long when the edge is straight
+	vec2 inv = 0.5 / vec2(sc * sc, sa * sa);
+
+	float ws[25];
+	vec4 s1 = vec4(0.0);
+	float wsum = 0.0;
+	for (int k = 0; k < 25; k++) {
+		vec2 d = vec2(k % 5, k / 5) + 0.5 - fp;
+		vec2 r = vec2(dot(d, across), dot(d, vec2(-across.y, across.x)));
+		ws[k] = exp(-dot(r * r, inv));
+		s1 += ws[k] * T[k];
+		wsum += ws[k];
+	}
+	float alpha = s1.a / wsum;
+	// tiles keep their exact texel outline: neighbouring tiles' stair steps interlock, straightened ones leave seams
+	coverage = !ckey ? 1.0 : soft ? clamp((alpha - 0.5) / max(fwidth(alpha), 1e-3) + 0.5, 0.0, 1.0) : T[12].a;
+	if (s1.a <= 1e-5)
+		return vec3(0.0);
+	vec3 ref = s1.rgb / s1.a;
+
+	vec3 sum = vec3(0.0);
+	float w2 = 0.0;
+	for (int k = 0; k < 25; k++) {
+		if (T[k].a <= 0.0)
+			continue;
+		vec3 dr = T[k].rgb / T[k].a - ref;
+		float w = ws[k] * T[k].a * exp(-dot(dr, dr) * u_SpriteFilter.y);
+		sum += w * T[k].rgb / T[k].a;
+		w2 += w;
+	}
+	return w2 > 1e-6 ? sum / w2 : ref;
+}
+
 // soft: anti-aliased silhouette (sprites): coverage also takes the distance to the 0.5 contour of the bilinear
 // alpha field, one output pixel wide, so outlines blend instead of stair-stepping. Not for tiles (seams).
 vec3 spriteSample(float amount, bool ckey, bool soft, out float coverage)
@@ -171,6 +237,8 @@ vec3 spriteSample(float amount, bool ckey, bool soft, out float coverage)
 			vec4 c = fetchTexel(tp + ivec2(x, y), lo, hi, ckey);
 			T[(y + 2) * 5 + (x + 2)] = vec4(c.rgb * c.a, c.a);
 		}
+	if (u_SpriteFilter.w > 0.5)
+		return steerSample(tpf, tp, amount, ckey, soft, coverage);
 
 	vec4 A = tx(-1, -1), B = tx(0, -1), C = tx(1, -1);
 	vec4 D = tx(-1, 0), E = tx(0, 0), F = tx(1, 0);
@@ -358,6 +426,7 @@ void main()
 	// Height above the ground line and the surface kind: 0 floor, 1 upright card (units, props, pillars), 2/3 left/right
 	// wall. Only opaque draws write it (the blend state keeps it for the rest), with the art's alpha.
 	FragHeight = vec4(v_Ground.y > 0.5 ? max(v_Ground.x - v_Ground.z, 0.0) : 0.0, v_Ground.y, 0.0, FragColor.a);
+	FragMotion = vec4(v_Motion, 0.0, FragColor.a);
 
 	FragColorMap = vec4(0.0);
 	if (v_Flags.w > 0u && v_Flags.w < 10u)

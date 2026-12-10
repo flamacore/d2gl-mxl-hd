@@ -194,7 +194,10 @@ void saveIni()
 		"; sigma: color difference treated as grit (higher = smoother, softer edges).\n"
 		"sprite_filter=%s\n"
 		"sprite_filter_strength=%.3f\n"
-		"sprite_filter_sigma=%.3f\n\n"
+		"sprite_filter_sigma=%.3f\n"
+		"sprite_filter_steer=%s\n\n"
+		"taa=%s\n"
+		"taa_blend=%.3f\n\n"
 		"; Dynamic lighting: glowing effects (spells, fire, auras) light the scene (glide only).\n"
 		"; radius: -2 (tight) to 2 (wide).\n"
 		"lighting=%s\n"
@@ -268,6 +271,9 @@ void saveIni()
 		boolString(App.sprite_filter.active),
 		App.sprite_filter.strength.value,
 		App.sprite_filter.sigma.value,
+		boolString(App.sprite_filter.steer),
+		boolString(App.taa.active),
+		App.taa.blend.value,
 		boolString(App.lighting.active),
 		App.lighting.intensity.value,
 		App.lighting.radius.value,
@@ -438,6 +444,9 @@ void loadIni()
 		App.sprite_filter.active = getBool("Graphic", "sprite_filter", App.sprite_filter.active);
 		App.sprite_filter.strength.value = getFloat("Graphic", "sprite_filter_strength", App.sprite_filter.strength);
 		App.sprite_filter.sigma.value = getFloat("Graphic", "sprite_filter_sigma", App.sprite_filter.sigma);
+		App.sprite_filter.steer = getBool("Graphic", "sprite_filter_steer", App.sprite_filter.steer);
+		App.taa.active = getBool("Graphic", "taa", App.taa.active);
+		App.taa.blend.value = getFloat("Graphic", "taa_blend", App.taa.blend);
 
 		App.lighting.active = getBool("Graphic", "lighting", App.lighting.active);
 		App.lighting.intensity.value = getFloat("Graphic", "lighting_intensity", App.lighting.intensity);

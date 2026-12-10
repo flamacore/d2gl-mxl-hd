@@ -252,7 +252,7 @@ Context::Context()
 			// Opaque draws alpha-blend so soft sprite edges (shader alpha < 1) blend; everything else writes alpha 1.
 			const auto color = (blend.second.second == BlendType::One_Zero) ? BlendType::SAlpha_OneMinusSAlpha : blend.second.second;
 			const auto height = (blend.second.second == BlendType::One_Zero) ? BlendType::SAlpha_OneMinusSAlpha : BlendType::Zero_One; // opaque only
-			game_pipeline_ci.attachment_blends.push_back({ color, BlendType::SAlpha_OneMinusSAlpha, BlendType::SAlpha_OneMinusSAlpha, hd_punch, color, BlendType::One_One_AlphaSet, height });
+			game_pipeline_ci.attachment_blends.push_back({ color, BlendType::SAlpha_OneMinusSAlpha, BlendType::SAlpha_OneMinusSAlpha, hd_punch, color, BlendType::One_One_AlphaSet, height, height });
 		}
 		m_game_pipeline = Context::createPipeline(game_pipeline_ci);
 
@@ -320,6 +320,17 @@ Context::Context()
 		};
 		m_lighting_pipeline = Context::createPipeline(lighting_pipeline_ci);
 		m_lighting_pipeline->setUniformMat4f("u_MVP", glm::ortho(-1.0f, 1.0f, -1.0f, 1.0f));
+
+		PipelineCreateInfo taa_pipeline_ci = { "taa" };
+		taa_pipeline_ci.shader = g_shader_taa;
+		taa_pipeline_ci.attachment_blends = { { BlendType::NoBlend } };
+		taa_pipeline_ci.bindings = {
+			{ BindingType::Texture, "u_Texture", TEXTURE_SLOT_PREFX, &m_prefx_texture },
+			{ BindingType::Texture, "u_History", TEXTURE_SLOT_TAA, &m_taa_history },
+			{ BindingType::FBTexture, "u_Motion", TEXTURE_SLOT_MOTION, &m_game_framebuffer, 7 },
+		};
+		m_taa_pipeline = Context::createPipeline(taa_pipeline_ci);
+		m_taa_pipeline->setUniformMat4f("u_MVP", glm::ortho(-1.0f, 1.0f, -1.0f, 1.0f));
 	} else {
 		UniformBufferCreateInfo ubo_ci;
 		ubo_ci.variables = { { "palette", 256 * sizeof(glm::vec4) } };
@@ -434,15 +445,28 @@ void Context::renderThread(void* context)
 
 		Vertex::bindingDescription();
 		if (ISGLIDE3X()) {
-			const auto sf = glm::vec3(App.sprite_filter.active ? App.sprite_filter.strength.value : 0.0f, 1.0f / (2.0f * App.sprite_filter.sigma.value * App.sprite_filter.sigma.value),
-				App.lighting.active ? App.lighting.effects.value : 1.0f);
+			const auto sf = glm::vec4(App.sprite_filter.active ? App.sprite_filter.strength.value : 0.0f, 1.0f / (2.0f * App.sprite_filter.sigma.value * App.sprite_filter.sigma.value),
+				App.lighting.active ? App.lighting.effects.value : 1.0f, App.sprite_filter.steer ? 1.0f : 0.0f);
 			if (ctx->m_sprite_filter_data != sf) {
-				ctx->m_game_pipeline->setUniformVec4f("u_SpriteFilter", glm::vec4(sf, 0.0f));
+				ctx->m_game_pipeline->setUniformVec4f("u_SpriteFilter", sf);
 				ctx->m_sprite_filter_data = sf;
 			}
 		}
 		const glm::ivec2 vp_size = { App.viewport.stretched.x ? App.window.size.x : App.viewport.size.x, App.viewport.stretched.y ? App.window.size.y : App.viewport.size.y };
 		const glm::ivec2 vp_offset = { App.viewport.stretched.x ? 0 : App.viewport.offset.x, App.viewport.stretched.y ? 0 : App.viewport.offset.y };
+
+		// TAA: the world of this frame is drawn shifted by a sub-pixel Halton (2, 3) offset, 8 per cycle
+		static uint32_t frame_no = 0, taa_frame = 0;
+		frame_no++;
+		bool taa_now = false;
+		for (uint32_t i = 0; i < cmd->m_count; i++)
+			taa_now |= cmd->m_commands[i].type == CommandType::TAA;
+		if (ISGLIDE3X()) {
+			auto halton = [](uint32_t i, uint32_t b) { float f = 1.0f, r = 0.0f; for (; i; i /= b) { f /= (float)b; r += f * (float)(i % b); } return r; };
+			const uint32_t k = frame_no % 8 + 1;
+			const glm::vec2 rs = glm::vec2(cmd->m_game_size * RENDERSCALE());
+			ctx->setJitter(taa_now ? glm::vec2(halton(k, 2) - 0.5f, halton(k, 3) - 0.5f) * 2.0f / rs : glm::vec2(0.0f));
+		}
 
 		for (uint32_t i = 0; i < cmd->m_count; i++) {
 			const auto command = &cmd->m_commands[i];
@@ -699,6 +723,30 @@ void Context::renderThread(void* context)
 					ctx->bindPipeline(ctx->m_game_pipeline, command->index);
 					FrameBuffer::setDrawBuffers(ctx->m_game_framebuffer->getAttachmentCount());
 				} break;
+				case CommandType::TAA: {
+					const glm::vec2 gs = glm::vec2(cmd->m_game_size);
+					const glm::ivec2 rs = glm::ivec2(cmd->m_game_size * RENDERSCALE());
+					const bool valid = ctx->m_taa_valid && taa_frame + 1 == frame_no && cmd->m_light_shift.z > 0.0f;
+					taa_frame = frame_no;
+					ctx->m_prefx_texture->fillFromBuffer(ctx->m_game_framebuffer); // current frame
+					ctx->bindFrameBuffer(ctx->m_taa_framebuffer, false);
+					ctx->bindPipeline(ctx->m_taa_pipeline);
+					ctx->m_taa_pipeline->setUniformVec4f("u_TAA", { cmd->m_light_shift.x / gs.x, -cmd->m_light_shift.y / gs.y, App.taa.blend.value, valid ? 1.0f : 0.0f });
+					ctx->m_taa_pipeline->setUniformVec4f("u_TAAMotion", { 1.0f / gs.x, 1.0f / gs.y, 0.0f, 0.0f });
+					ctx->drawQuad();
+					ctx->m_taa_history->fillFromBuffer(ctx->m_taa_framebuffer);
+					// the result replaces the game image; FrameBuffer's binding cache still holds the TAA framebuffer
+					glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ctx->m_game_framebuffer->getId());
+					const GLenum att0 = GL_COLOR_ATTACHMENT0;
+					glDrawBuffers(1, &att0);
+					glBlitFramebuffer(0, 0, rs.x, rs.y, 0, 0, rs.x, rs.y, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+					glBindFramebuffer(GL_FRAMEBUFFER, ctx->m_taa_framebuffer->getId());
+					ctx->bindFrameBuffer(ctx->m_game_framebuffer, false);
+					ctx->m_taa_valid = true;
+					ctx->setJitter(glm::vec2(0.0f)); // UI and HUD stay put
+					ctx->bindPipeline(ctx->m_game_pipeline, command->index);
+					FrameBuffer::setDrawBuffers(ctx->m_game_framebuffer->getAttachmentCount());
+				} break;
 				case CommandType::Begin:
 					if (cmd->m_screen == GameScreen::Movie) {
 						ctx->bindDefaultFrameBuffer();
@@ -845,6 +893,7 @@ void Context::onResize(glm::uvec2 w_size, glm::uvec2 g_size, uint32_t bpp)
 				{ TEXTURE_SLOT_ALBEDO, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR_MIPMAP_LINEAR, GL_NEAREST } }, // mips: surroundings' color
 				{ TEXTURE_SLOT_EMISSION, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR }, { GL_RGBA16F, GL_RGBA } },
 				{ TEXTURE_SLOT_HEIGHT, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_NEAREST, GL_NEAREST }, { GL_RG16F, GL_RG } },
+				{ TEXTURE_SLOT_MOTION, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_NEAREST, GL_NEAREST }, { GL_RG16F, GL_RG } },
 			};
 		else
 			frambuffer_ci.attachments = { { TEXTURE_SLOT_GAME } };
@@ -883,6 +932,18 @@ void Context::onResize(glm::uvec2 w_size, glm::uvec2 g_size, uint32_t bpp)
 			prefx_texture_ci.size = game_size * RENDERSCALE();
 			prefx_texture_ci.slot = TEXTURE_SLOT_PREFX;
 			m_prefx_texture = Context::createTexture(prefx_texture_ci);
+
+			TextureCreateInfo taa_texture_ci;
+			taa_texture_ci.size = game_size * RENDERSCALE();
+			taa_texture_ci.slot = TEXTURE_SLOT_TAA;
+			taa_texture_ci.filter = { GL_LINEAR, GL_LINEAR }; // history is read at sub-pixel unit motion
+			taa_texture_ci.format = { GL_RGBA16F, GL_RGBA };
+			m_taa_history = Context::createTexture(taa_texture_ci);
+			FrameBufferCreateInfo taa_framebuffer_ci;
+			taa_framebuffer_ci.size = game_size * RENDERSCALE();
+			taa_framebuffer_ci.attachments = { { TEXTURE_SLOT_TAA_OUT, { 0.0f, 0.0f, 0.0f, 1.0f }, { GL_NEAREST, GL_NEAREST }, { GL_RGBA16F, GL_RGBA } } };
+			m_taa_framebuffer = Context::createFrameBuffer(taa_framebuffer_ci);
+			m_taa_valid = false;
 		} else {
 			TextureCreateInfo texture_ci;
 			texture_ci.size = game_size;
@@ -943,6 +1004,17 @@ void Context::onShaderChange()
 	m_current_shader = App.shader.selected;
 }
 
+// glProgramUniform (GL 4.1): Pipeline::setUniform* would bind the game program at blend index 0 mid-frame
+void Context::setJitter(glm::vec2 ndc)
+{
+	if (!glProgramUniform2f)
+		return;
+	if (m_jitter_loc == -2)
+		m_jitter_loc = glGetUniformLocation(m_game_pipeline->getId(), "u_Jitter");
+	if (m_jitter_loc >= 0)
+		glProgramUniform2f(m_game_pipeline->getId(), m_jitter_loc, ndc.x, ndc.y);
+}
+
 void Context::onStageChange()
 {
 	if (App.game.screen == GameScreen::Movie)
@@ -951,17 +1023,20 @@ void Context::onStageChange()
 	switch (App.game.draw_stage) {
 		case DrawStage::World:
 			break;
-		case DrawStage::UI:
+		case DrawStage::UI: {
 			d2::automapenabled = *d2::automap_on;
 			if (modules::MiniMap::Instance().isActive() && !*d2::automap_on) {
 				*d2::automap_on = 1;
 			}
 
-			if (ISGLIDE3X() && App.lighting.active && App.game.screen == GameScreen::InGame && *d2::screen_shift != SCREENPANEL_BOTH) {
+			const bool world = ISGLIDE3X() && App.game.screen == GameScreen::InGame && *d2::screen_shift != SCREENPANEL_BOTH;
+			if (world && (App.lighting.active || App.taa.active)) {
 				flushVertices();
 				glm::ivec2 shift = { 0, 0 };
 				const bool valid = modules::MotionPrediction::Instance().worldScreenDelta(shift);
 				m_command_buffer[m_frame_index].m_light_shift = { (float)shift.x, (float)shift.y, valid ? 1.0f : 0.0f };
+			}
+			if (world && App.lighting.active) {
 				uint32_t casters = 0;
 				if ((App.shadows.active || App.depth.active) && m_vertices.start + m_casters.size() < MAX_VERTICES) {
 					casters = (uint32_t)m_casters.size();
@@ -972,12 +1047,14 @@ void Context::onStageChange()
 				m_vertices.start += casters;
 				m_casters.clear();
 			}
+			if (world && App.taa.active)
+				m_command_buffer[m_frame_index].pushCommand(CommandType::TAA, m_current_blend_index);
 
 			if (ISGLIDE3X() && (App.bloom.active || App.lut.selected) && *d2::screen_shift != SCREENPANEL_BOTH) {
 				flushVertices();
 				m_command_buffer[m_frame_index].pushCommand(CommandType::PreFx, m_current_blend_index);
 			}
-			break;
+		} break;
 		case DrawStage::Map:
 			if (modules::MiniMap::Instance().isActive()) {
 				flushVertices();
@@ -1197,6 +1274,11 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 	m_vertices.ptr->flags = m_vertex_params.flags;
 	m_vertices.ptr->interp = { 0, 0, 0, 0 };
 	m_vertices.ptr->ground = { 0, 0 };
+	m_vertices.ptr->motion = { 0, 0 };
+	if (App.game.anchor_valid && App.taa.active && App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World) {
+		const glm::vec2 m = glm::clamp(glm::round(App.game.draw_motion * 16.0f), -32000.0f, 32000.0f);
+		m_vertices.ptr->motion = { (int16_t)m.x, (int16_t)m.y };
+	}
 	if (auto& ai = AnimInterp::Instance(); ai.cur) {
 		const glm::vec2 raw = { vertex->x, vertex->y };
 		ai.vertex(raw, { (float)((uint32_t)vertex->s >> m_vertex_params.tex_shift), (float)((uint32_t)vertex->t >> m_vertex_params.tex_shift) });

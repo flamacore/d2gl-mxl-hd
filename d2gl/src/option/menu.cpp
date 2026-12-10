@@ -320,6 +320,16 @@ void Menu::draw()
 					drawSlider_m(float, "", App.sprite_filter.sigma, "%.3f", "", sprite_filter_sigma)
 						saveFloat("Graphic", "sprite_filter_sigma", App.sprite_filter.sigma.value);
 					drawDescription("Color difference treated as grit (higher = softer edges).", m_colors[Color::Gray], 12);
+					drawCheckbox_m("Steering Kernel", App.sprite_filter.steer, "Edge-direction aware smoothing: straight edges stay straight, grit between them is averaged (off: xBR).", sprite_filter_steer)
+						saveBool("Graphic", "sprite_filter_steer", App.sprite_filter.steer);
+				ImGui::EndDisabled();
+				drawSeparator();
+				drawCheckbox_m("Temporal Anti-Aliasing", App.taa.active, "Blends sub-pixel shifted frames over time: finer edges, no shimmer while scrolling.", taa)
+					saveBool("Graphic", "taa", App.taa.active);
+				ImGui::BeginDisabled(!App.taa.active);
+					drawSlider_m(float, "", App.taa.blend, "%.3f", "", taa_blend)
+						saveFloat("Graphic", "taa_blend", App.taa.blend.value);
+					drawDescription("Weight of each new frame (lower = smoother, more trailing).", m_colors[Color::Gray], 12);
 				ImGui::EndDisabled();
 				drawSeparator();
 				drawCheckbox_m("Dynamic Lighting", App.lighting.active, "Glowing effects (spells, fire, auras) light the scene.", lighting)

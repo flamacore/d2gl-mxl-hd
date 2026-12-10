@@ -127,6 +127,7 @@ extern const char* g_shader_ddraw;
 extern const char* g_shader_movie;
 extern const char* g_shader_prefx;
 extern const char* g_shader_lighting;
+extern const char* g_shader_taa;
 extern const char* g_shader_postfx;
 extern const char* g_shader_mod;
 extern const char* g_shader_hdtext;

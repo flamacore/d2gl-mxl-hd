@@ -265,6 +265,10 @@ const char* g_shader_lighting = {
 #include "shaders/lighting.glsl.h"
 };
 
+const char* g_shader_taa = {
+#include "shaders/taa.glsl.h"
+};
+
 const char* g_shader_prefx = {
 #include "shaders/prefx.glsl.h"
 };
