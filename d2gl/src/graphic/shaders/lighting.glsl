@@ -27,7 +27,9 @@ layout(location = 0) out vec4 FragColor;
 uniform sampler2D u_SceneTexture;
 uniform sampler2D u_AlbedoTexture;
 uniform sampler2D u_EmissionTexture;
-uniform vec4 u_Lighting; // x: intensity, y: radius, z: darkness
+uniform vec4 u_Lighting; // x: intensity, y: radius, z: darkness, w: ambient occlusion strength
+uniform vec4 u_AOParams; // x: contact darkness, y: contact length (game px), z: cavity darkness, w: cavity radius (game px)
+uniform float u_AOBlur;  // game px
 uniform vec4 u_GameSize;
 uniform int u_LightCount;
 uniform vec4 u_LightPos[48];   // xy: game px (y up), z: radius, w: strength
@@ -47,7 +49,7 @@ in vec2 v_TexCoord;
 // character standing there) count as flat so sprite outlines don't emboss the ground.
 float reliefHeight(vec2 uv, float h0)
 {
-	if (texture(u_EmissionTexture, uv).a < 0.25)
+	if (texture(u_EmissionTexture, uv).a < 0.35)
 		return h0;
 	return dot(texture(u_AlbedoTexture, uv).rgb, vec3(0.3, 0.59, 0.11));
 }
@@ -61,18 +63,55 @@ void main()
 	vec2 p = v_TexCoord * u_GameSize.xy;
 
 	// Shadow mask, lightly blurred (one game px), only on surfaces that receive shadows.
-	float receiver = texture(u_EmissionTexture, v_TexCoord).a;
-	vec4 occ = min(texture(u_ShadowTexture, v_TexCoord), 1.0) * receiver;
-	vec4 occ2 = min(texture(u_ShadowTexture2, v_TexCoord), 1.0) * receiver;
-	vec4 occ3 = min(texture(u_ShadowTexture3, v_TexCoord), 1.0) * receiver;
-	receiver = step(0.75, receiver); // walls (0.5) take relief but no shadows
+	float surface = texture(u_EmissionTexture, v_TexCoord).a; // 1 floor, 0.5 wall, 0.2 sprite, 0 glow
+	float occ_w = surface > 0.35 ? surface : 0.0; // floors full, walls half (as before), sprites none
+	vec4 occ = min(texture(u_ShadowTexture, v_TexCoord), 1.0) * occ_w;
+	vec4 occ2 = min(texture(u_ShadowTexture2, v_TexCoord), 1.0) * occ_w;
+	vec4 occ3 = min(texture(u_ShadowTexture3, v_TexCoord), 1.0) * occ_w;
+	float receiver = step(0.75, surface); // floors: blob shadows, contact shading
+	vec2 px = 1.0 / u_GameSize.xy;
+	float h0 = dot(albedo, vec3(0.3, 0.59, 0.11));
+
+	// Ambient occlusion. Contact: floor just below a wall's or standing sprite's lower edge (screen up = +y) darkens,
+	// grounding walls, props and rubble. Cavity: floor and wall texels darker than their surroundings (cracks, mortar,
+	// carvings) sink in. ponytail: no depth buffer; both are read off the surface tags and the brightness height.
+	float ao = 0.0;
+	if (u_Lighting.w > 0.0 && surface > 0.35) {
+		float blur = u_AOBlur;
+		if (receiver > 0.5) {
+			// three columns (blur apart) soften the wall outline's steps
+			float len = u_AOParams.y;
+			for (int c = -1; c <= 1; c++) {
+				for (int k = 1; k <= 6; k++) {
+					float d = len * float(k * k) / 36.0;
+					float s = texture(u_EmissionTexture, v_TexCoord + vec2(float(c) * blur, d) * px).a;
+					if (s > 0.1 && s < 0.75) {
+						ao += (1.0 - d / len) / 3.0;
+						break;
+					}
+				}
+			}
+		}
+		// cavity: (blurred) center vs. a ring around it
+		float hc = h0;
+		if (blur > 0.0)
+			hc = (h0 + reliefHeight(v_TexCoord + vec2(blur, 0.0) * px, h0) + reliefHeight(v_TexCoord - vec2(blur, 0.0) * px, h0) +
+				reliefHeight(v_TexCoord + vec2(0.0, blur) * px, h0) + reliefHeight(v_TexCoord - vec2(0.0, blur) * px, h0)) / 5.0;
+		float ring = 0.0;
+		float r = max(u_AOParams.w, blur + 1.0);
+		for (int k = 0; k < 8; k++) {
+			vec2 o = vec2(cos(float(k) * 0.785398), sin(float(k) * 0.785398)) * r;
+			ring += reliefHeight(v_TexCoord + o * px, h0);
+		}
+		float cavity = clamp((ring / 8.0 - hc) * 4.0, 0.0, 1.0);
+		ao = 1.0 - (1.0 - ao * u_AOParams.x) * (1.0 - cavity * u_AOParams.z);
+		ao *= u_Lighting.w;
+	}
 
 	// Surface normal from the brightness slope (floors and walls only).
 	vec3 n = vec3(0.0, 0.0, 1.0);
-	float relief = texture(u_EmissionTexture, v_TexCoord).a > 0.25 ? u_ShadowParams.w : 0.0;
+	float relief = surface > 0.35 ? u_ShadowParams.w : 0.0;
 	if (relief > 0.0) {
-		vec2 px = 1.0 / u_GameSize.xy;
-		float h0 = dot(albedo, vec3(0.3, 0.59, 0.11));
 		// Slope over 1 and 2 px: the wider one calms the tiles' dithering into broader bumps.
 		vec2 dx = vec2(px.x, 0.0), dy = vec2(0.0, px.y);
 		float gx = reliefHeight(v_TexCoord + dx, h0) - reliefHeight(v_TexCoord - dx, h0) + 0.5 * (reliefHeight(v_TexCoord + 2.0 * dx, h0) - reliefHeight(v_TexCoord - 2.0 * dx, h0));
@@ -92,6 +131,21 @@ void main()
 		// Light ~48 game px up; screen y on the ground covers twice the distance (isometric).
 		vec3 ld = normalize(vec3((u_LightPos[i].xy - p) * vec2(1.0, 2.0), 48.0));
 		float shade = clamp(dot(n, ld) / (n.z * max(ld.z, 0.2)), 0.0, 2.5); // vs. flat ground: average brightness kept
+		// Relief shadows: march the brightness height toward the light; bumps shadow the cracks behind them, long
+		// when the light is low (far), none right under it. Height: up to 4 game px per relief unit.
+		if (relief > 0.0 && f > 0.003) {
+			vec2 toL = u_LightPos[i].xy - p;
+			float dist = length(toL * vec2(1.0, 2.0));
+			vec2 dir = toL / max(length(toL), 1e-3);
+			float rise = 48.0 / max(dist, 1.0); // light height over ground distance, per px
+			float H = 4.0 * relief, base_h = h0 * H, rs = 0.0;
+			for (int k = 1; k <= 5; k++) {
+				float s = float(k) * 1.25;
+				float hs = reliefHeight(v_TexCoord + dir * s * px, h0) * H;
+				rs = max(rs, clamp((hs - base_h - s * rise) * 0.6, 0.0, 1.0));
+			}
+			shade *= 1.0 - 0.85 * rs;
+		}
 		sum += u_LightColor[i].rgb * f * (1.0 - o) * shade;
 		// Shadows read far beyond the bright pool (reach x radius): what they darken there is the game's own
 		// lighting, which is what makes them visible and long like under a real lamp.
@@ -116,7 +170,7 @@ void main()
 		contact = max(contact, u_Blobs[i].w * r * (2.0 - r)); // full under the feet, fading out softly
 	}
 	vec3 base = mix(dark, scene, emitter) * (1.0 - max(u_ShadowParams.y * blocked, contact * u_BlobStrength * receiver) * (1.0 - emitter));
-	FragColor = vec4(base + lit, 1.0);
+	FragColor = vec4((base + lit) * (1.0 - ao), 1.0);
 }
 
 #endif

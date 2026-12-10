@@ -154,6 +154,16 @@ struct D2GLApp {
 		Range<float> smoothing = { 0.85f, 0.0f, 0.97f };
 	} lighting;
 
+	struct { // ambient occlusion (needs Dynamic Lighting): contact shading below walls and props, cavity shading in cracks
+		bool active = true;
+		Range<float> strength = { 0.6f, 0.0f, 1.0f };
+		Range<float> contact = { 0.7f, 0.0f, 1.0f };         // darkness right at a wall's or prop's base
+		Range<float> contact_length = { 18.0f, 4.0f, 48.0f }; // how far it reaches onto the floor, game px
+		Range<float> cavity = { 0.6f, 0.0f, 1.0f };          // darkness of cracks and mortar
+		Range<float> cavity_radius = { 2.5f, 1.0f, 6.0f };    // crack width picked up, game px
+		Range<float> blur = { 1.0f, 0.0f, 4.0f };             // softens both, game px
+	} ao;
+
 	struct {
 		bool active = true;
 		bool hide_d2 = true; // drop D2's skewed sprite shadows while light shadows are on

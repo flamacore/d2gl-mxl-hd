@@ -208,6 +208,15 @@ void saveIni()
 		"lighting_effects=%.2f\n"
 		"; relief: 0-3, bumps on floors and walls under point lights (normals derived from tile brightness).\n"
 		"lighting_relief=%.2f\n"
+		"; Ambient occlusion (needs lighting): contact shading below walls and props, cavity shading in cracks.\n"
+		"; strength/contact/cavity: 0-1, contact_length: 4-48 game px, cavity_radius: 1-6 game px, blur: 0-4 game px.\n"
+		"ao=%s\n"
+		"ao_strength=%.2f\n"
+		"ao_contact=%.2f\n"
+		"ao_contact_length=%.0f\n"
+		"ao_cavity=%.2f\n"
+		"ao_cavity_radius=%.1f\n"
+		"ao_blur=%.1f\n"
 		"; Shadows from the strongest lights. softness: light size in game px, height: light height in game px.\n"
 		"shadows=%s\n"
 		"shadows_strength=%.3f\n"
@@ -251,6 +260,13 @@ void saveIni()
 		App.lighting.smoothing.value,
 		App.lighting.effects.value,
 		App.lighting.relief.value,
+		boolString(App.ao.active),
+		App.ao.strength.value,
+		App.ao.contact.value,
+		App.ao.contact_length.value,
+		App.ao.cavity.value,
+		App.ao.cavity_radius.value,
+		App.ao.blur.value,
 		boolString(App.shadows.active),
 		App.shadows.strength.value,
 		App.shadows.softness.value,
@@ -404,6 +420,13 @@ void loadIni()
 		App.lighting.smoothing.value = getFloat("Graphic", "lighting_smoothing", App.lighting.smoothing);
 		App.lighting.effects.value = getFloat("Graphic", "lighting_effects", App.lighting.effects);
 		App.lighting.relief.value = getFloat("Graphic", "lighting_relief", App.lighting.relief);
+		App.ao.active = getBool("Graphic", "ao", App.ao.active);
+		App.ao.strength.value = getFloat("Graphic", "ao_strength", App.ao.strength);
+		App.ao.contact.value = getFloat("Graphic", "ao_contact", App.ao.contact);
+		App.ao.contact_length.value = getFloat("Graphic", "ao_contact_length", App.ao.contact_length);
+		App.ao.cavity.value = getFloat("Graphic", "ao_cavity", App.ao.cavity);
+		App.ao.cavity_radius.value = getFloat("Graphic", "ao_cavity_radius", App.ao.cavity_radius);
+		App.ao.blur.value = getFloat("Graphic", "ao_blur", App.ao.blur);
 		App.shadows.active = getBool("Graphic", "shadows", App.shadows.active);
 		App.shadows.strength.value = getFloat("Graphic", "shadows_strength", App.shadows.strength);
 		App.shadows.softness.value = getFloat("Graphic", "shadows_softness", App.shadows.softness);

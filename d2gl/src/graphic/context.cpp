@@ -249,7 +249,9 @@ Context::Context()
 		game_pipeline_ci.attachment_blends.clear();
 		for (auto& blend : g_blend_types) {
 			const auto hd_punch = (blend.second.second == BlendType::One_Zero) ? BlendType::One_Zero : BlendType::Zero_One;
-			game_pipeline_ci.attachment_blends.push_back({ blend.second.second, BlendType::SAlpha_OneMinusSAlpha, BlendType::SAlpha_OneMinusSAlpha, hd_punch, blend.second.second, BlendType::One_One_AlphaSet });
+			// Opaque draws alpha-blend so soft sprite edges (shader alpha < 1) blend; everything else writes alpha 1.
+			const auto color = (blend.second.second == BlendType::One_Zero) ? BlendType::SAlpha_OneMinusSAlpha : blend.second.second;
+			game_pipeline_ci.attachment_blends.push_back({ color, BlendType::SAlpha_OneMinusSAlpha, BlendType::SAlpha_OneMinusSAlpha, hd_punch, color, BlendType::One_One_AlphaSet });
 		}
 		m_game_pipeline = Context::createPipeline(game_pipeline_ci);
 
@@ -521,9 +523,9 @@ void Context::renderThread(void* context)
 					FrameBuffer::setDrawBuffers(ctx->m_game_framebuffer->getAttachmentCount());
 					break;
 				case CommandType::Lighting: {
-					const auto light_data = glm::vec3(App.lighting.intensity.value, App.lighting.radius.value, App.lighting.darkness.value);
+					const auto light_data = glm::vec4(App.lighting.intensity.value, App.lighting.radius.value, App.lighting.darkness.value, App.ao.active ? App.ao.strength.value : 0.0f);
 					if (ctx->m_lighting_data != light_data) {
-						ctx->m_lighting_pipeline->setUniformVec4f("u_Lighting", glm::vec4(light_data, 0.0f));
+						ctx->m_lighting_pipeline->setUniformVec4f("u_Lighting", light_data);
 						ctx->m_lighting_data = light_data;
 					}
 					ctx->m_prefx_texture->fillFromBuffer(ctx->m_game_framebuffer); // scene copy: the pass rewrites attachment 0
@@ -640,6 +642,8 @@ void Context::renderThread(void* context)
 					if (blob_count)
 						ctx->m_lighting_pipeline->setUniformVec4fv("u_Blobs", blobs, blob_count);
 					ctx->m_lighting_pipeline->setUniformVec4f("u_GameSize", { gs, 0.0f, 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_AOParams", { App.ao.contact.value, App.ao.contact_length.value, App.ao.cavity.value, App.ao.cavity_radius.value });
+					ctx->m_lighting_pipeline->setUniform1f("u_AOBlur", App.ao.blur.value);
 					ctx->m_lighting_pipeline->setUniformVec4f("u_ShadowParams", { (float)shadowed, App.shadows.strength.value, App.shadows.reach.value, App.lighting.relief.value });
 					ctx->m_lighting_pipeline->setUniform1i("u_LightCount", pl.count);
 					if (pl.count) {
@@ -1115,8 +1119,9 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 		int cls = d2::currently_drawing_weather_particles ? 5 : App.game.draw_class;
 		if (cls == 1 && (m_current_blend_index & 3) == 2)
 			cls = !d2::currently_drawing_unit ? 5 : (d2::currently_drawing_unit->dwType == d2::UnitType::Object ? 6 : 1);
-		m_vertices.ptr->tex_ids.y |= (cls << 8) | ((m_current_blend_index & 3) << 11);
+		m_vertices.ptr->tex_ids.y |= cls << 8;
 	}
+	m_vertices.ptr->tex_ids.y |= (m_current_blend_index & 3) << 11; // all stages: the shader keeps UI translucency
 	m_vertices.ptr->flags = m_vertex_params.flags;
 	m_vertices.ptr->interp = { 0, 0, 0, 0 };
 	if (auto& ai = AnimInterp::Instance(); ai.cur) {

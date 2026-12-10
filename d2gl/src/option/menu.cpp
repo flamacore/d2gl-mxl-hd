@@ -367,6 +367,34 @@ void Menu::draw()
 							saveFloat("Graphic", "shadows_contact", App.shadows.contact.value);
 						drawDescription("Soft shadow right under characters' feet.", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
+					if (ImGui::CollapsingHeader("Ambient Occlusion")) {
+						drawCheckbox_m("Enable AO", App.ao.active, "Shading under walls and props, and in cracks.", ao)
+							saveBool("Graphic", "ao", App.ao.active);
+						ImGui::BeginDisabled(!App.ao.active);
+							drawSlider_m(float, "", App.ao.strength, "%.2f", "", ao_strength)
+								saveFloat("Graphic", "ao_strength", App.ao.strength.value);
+							drawDescription("Overall strength.", m_colors[Color::Gray], 12);
+							drawSlider_m(float, "", App.ao.blur, "%.1f", "", ao_blur)
+								saveFloat("Graphic", "ao_blur", App.ao.blur.value);
+							drawDescription("Blur: softens contact edges and cracks (game px).", m_colors[Color::Gray], 12);
+							drawSeparator();
+							drawLabel("Contact Shading", m_colors[Color::Orange]);
+							drawSlider_m(float, "", App.ao.contact, "%.2f", "", ao_contact)
+								saveFloat("Graphic", "ao_contact", App.ao.contact.value);
+							drawDescription("Darkness on the floor at the base of walls and props.", m_colors[Color::Gray], 12);
+							drawSlider_m(float, "", App.ao.contact_length, "%.0f", "", ao_contact_length)
+								saveFloat("Graphic", "ao_contact_length", App.ao.contact_length.value);
+							drawDescription("Length: how far it reaches onto the floor (game px).", m_colors[Color::Gray], 12);
+							drawSeparator();
+							drawLabel("Cavity Shading", m_colors[Color::Orange]);
+							drawSlider_m(float, "", App.ao.cavity, "%.2f", "", ao_cavity)
+								saveFloat("Graphic", "ao_cavity", App.ao.cavity.value);
+							drawDescription("Darkness of cracks, mortar and carvings.", m_colors[Color::Gray], 12);
+							drawSlider_m(float, "", App.ao.cavity_radius, "%.1f", "", ao_cavity_radius)
+								saveFloat("Graphic", "ao_cavity_radius", App.ao.cavity_radius.value);
+							drawDescription("Radius: wider picks up broader grooves (game px).", m_colors[Color::Gray], 12);
+						ImGui::EndDisabled();
+					}
 				ImGui::EndDisabled();
 			ImGui::EndDisabled();
 			drawCheckbox_m("Animation Smoothing", App.anim_interp.active, "Blend unit animation frames into each other between game ticks.", anim_interp)

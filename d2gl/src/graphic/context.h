@@ -137,7 +137,7 @@ class Context {
 	Vertices<VertexMod, MAX_VERTICES_MOD, 1> m_vertices_late;
 	VertexParams m_vertex_params;
 	glm::vec3 m_sprite_filter_data = { -1.0f, -1.0f, -1.0f };
-	glm::vec3 m_lighting_data = { -1.0f, -1.0f, -1.0f };
+	glm::vec4 m_lighting_data = { -1.0f, -1.0f, -1.0f, -1.0f };
 
 	FrameMetrics m_frame;
 	LimiterMetrics m_limiter;

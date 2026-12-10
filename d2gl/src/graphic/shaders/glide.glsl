@@ -104,6 +104,7 @@ in vec2 v_InterpP;
 const int INTERP_FIRST_LAYER = 512; // AnimInterp::FIRST_LAYER
 const int INTERP_FLOW_LAYER = 576;  // AnimInterp::FLOW_LAYER
 vec2 g_CurOffset = vec2(0.0);       // warp of the current frame's texel lookups (animation interpolation)
+float g_EdgeAlpha = 1.0;            // coverage of soft sprite edges (blend 0 alpha-blends)
 
 // Motion of the previous frame at texel q (8x8 cells, bilinear between cell centres), in texels.
 vec2 interpFlow(int slot, vec2 q)
@@ -150,7 +151,9 @@ vec4 nev(vec4 a, vec4 b) { return vec4(notEqual(a, b)); }
 vec4 wdist(vec4 a, vec4 b, vec4 c, vec4 d, vec4 e, vec4 f, vec4 g, vec4 h) { return df(a, b) + df(a, c) + df(d, e) + df(d, f) + 4.0 * df(g, h); }
 float cdf(vec4 a, vec4 b) { vec4 d = abs(a - b); return d.r + d.g + d.b + d.a; }
 
-vec3 spriteSample(float amount, bool ckey, out float coverage)
+// soft: anti-aliased silhouette (sprites): coverage also takes the distance to the 0.5 contour of the bilinear
+// alpha field, one output pixel wide, so outlines blend instead of stair-stepping. Not for tiles (seams).
+vec3 spriteSample(float amount, bool ckey, bool soft, out float coverage)
 {
 	ivec2 dim = ivec2(1 << (v_TexIds.y & 15), 1 << ((v_TexIds.y >> 4) & 15));
 	vec2 tpf = v_TexCoord * 512.0 + g_CurOffset;
@@ -213,6 +216,18 @@ vec3 spriteSample(float amount, bool ckey, out float coverage)
 	vec4 res = cdf(E, r1) >= cdf(E, r2) ? r1 : r2;
 
 	coverage = res.a;
+	if (soft && ckey) {
+		ivec2 b0 = ivec2(floor(tpf - 0.5)) - tp;
+		vec2 fb = tpf - 0.5 - vec2(tp + b0);
+		vec4 t00 = tx(b0.x, b0.y), t10 = tx(b0.x + 1, b0.y), t01 = tx(b0.x, b0.y + 1), t11 = tx(b0.x + 1, b0.y + 1);
+		float a = mix(mix(t00.a, t10.a, fb.x), mix(t01.a, t11.a, fb.x), fb.y);
+		vec2 grad = vec2(mix(t10.a - t00.a, t11.a - t01.a, fb.y), mix(t01.a - t00.a, t11.a - t10.a, fb.x));
+		coverage = max(coverage, clamp((a - 0.5) / max(length(grad), 1e-3) / dl + 0.5, 0.0, 1.0));
+		if (res.a <= 0.0) { // fringe outside the xBR shape: color of the opaque texels around
+			vec4 s = t00 + t10 + t01 + t11;
+			return s.a > 0.0 ? s.rgb / s.a : vec3(0.0);
+		}
+	}
 	if (res.a <= 0.0)
 		return vec3(0.0);
 	vec3 ref = res.rgb / res.a;
@@ -264,7 +279,7 @@ void main()
 		float ca; // coverage of the current frame
 		if (u_SpriteFilter.x > 0.0 && cls > 0) {
 			float coverage;
-			color = vec4(spriteSample(u_SpriteFilter.x * CLASS_STRENGTH[cls], ckey, coverage), 1.0);
+			color = vec4(spriteSample(u_SpriteFilter.x * CLASS_STRENGTH[cls], ckey, cls == 1, coverage), 1.0);
 			ca = ckey ? coverage : 1.0;
 		} else {
 			float red;
@@ -287,12 +302,16 @@ void main()
 				idx = int(texelFetch(u_Texture, ivec3(lp + ivec2((slot & 1) * 256, ((slot >> 1) & 1) * 256), INTERP_FIRST_LAYER + slot / 4), 0).r * 255.0 + 0.5);
 			float pa = (ckey && idx == 0) ? 0.0 : 1.0;
 			float t = it;
-			if (ca < 0.5 && pa * (1.0 - t) < 0.5)
-				discard; // the current frame always shows; the old one only lingers as it fades
+			float cov = max(ca, step(0.5, pa * (1.0 - t))); // the current frame always shows; the old one lingers as it fades
+			if (cov < 0.02)
+				discard;
 			vec3 pc = u_Palette[idx].rgb;
-			color.rgb = (pa > 0.5 && ca >= 0.5) ? mix(pc, color.rgb, t) : (ca >= 0.5 ? color.rgb : pc);
-		} else if (ca < 0.5)
-			discard;
+			color.rgb = (pa > 0.5 && ca > 0.0) ? mix(pc, color.rgb, t) : (ca > 0.0 ? color.rgb : pc);
+			g_EdgeAlpha = cov;
+		} else if (ca < (cls == 1 ? 0.02 : 0.5))
+			discard; // tiles stay hard-edged: soft tile edges would leave seams between tiles
+		else
+			g_EdgeAlpha = cls == 1 ? ca : 1.0;
 
 		FragColor = v_Color1 * color;
 		FragColorAlbedo = color;
@@ -301,9 +320,8 @@ void main()
 	FragColor.r = u_Gamma[int(FragColor.r * 255)].r;
 	FragColor.g = u_Gamma[int(FragColor.g * 255)].g;
 	FragColor.b = u_Gamma[int(FragColor.b * 255)].b;
-	FragColor.a = v_Flags.z == 1u ? v_Color2.a : 1.0;
-
 	int blend = (v_TexIds.y >> 11) & 3;
+	FragColor.a = blend == 0 ? g_EdgeAlpha : (v_Flags.z == 1u ? v_Color2.a : 1.0); // blend 0 (opaque, alpha-blends for soft sprite edges): 1 except those
 	float raw_mx = max(FragColor.r, max(FragColor.g, FragColor.b)); // before effect dimming
 	if (blend == 2 && ((v_TexIds.y >> 8) & 7) > 0)
 		FragColor.rgb *= u_SpriteFilter.z * EFFECT_SPRITE; // world additive effects (spells): piles of particles stop clipping to white
@@ -326,10 +344,12 @@ void main()
 			emit = smoothstep(0.72, 0.92, mx) * smoothstep(0.45, 0.7, sat) * FragColor.a;
 		}
 	}
-	// alpha: 1 floors (receive point-light shadows, relief), 0.5 walls (relief only), 0 sprites and glowing effects.
-	// Faint additive pixels (big soft aura glows) leave the floor under them a floor, or their whole box shows.
+	// alpha: 1 floors (receive point-light shadows, relief), 0.5 walls (relief only), 0.2 standing sprites (cast contact
+	// shading on the floor below), 0 glowing effects. Faint additive pixels (big soft aura glows) leave the floor under
+	// them a floor, or their whole box shows.
 	bool glow = blend == 2 && max(FragColor.r, max(FragColor.g, FragColor.b)) > 0.15;
-	FragColorEmit = vec4(FragColor.rgb * emit, (cls_e == 1 || glow) ? 0.0 : (cls_e == 3 ? 0.5 : 1.0));
+	float surface = (cls_e == 1 && blend == 0) ? 0.2 : ((cls_e == 1 || glow) ? 0.0 : (cls_e == 3 ? 0.5 : 1.0));
+	FragColorEmit = vec4(FragColor.rgb * emit, surface);
 
 	FragColorMap = vec4(0.0);
 	if (v_Flags.w > 0u && v_Flags.w < 10u)
