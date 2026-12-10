@@ -92,6 +92,9 @@ struct D2GLApp {
 		uint8_t draw_class = 1; // sprite filter class: 1 sprite, 2 ground, 3 wall, 4 shadow
 		bool anchor_valid = false; // draw_anchor holds the foot point of the sprite being drawn
 		int wall_orientation = 0; // DT1 orientation of the wall tile being drawn (0: none)
+		int roof_height = 0;      // DT1 roof height of the roof tile being drawn (game px)
+		int screen_panels = 0;    // open side panels, as D2 passes them to tile drawing: 1 right, 2 left, 3 both
+		glm::vec2 cursor_shift = { 0.0f, 0.0f }; // perspective: real pointer minus the mouse position the game sees
 		glm::vec4 wall_box = { 1e9f, 1e9f, -1e9f, -1e9f }; // drawn bbox of that tile (game px)
 		glm::ivec2 draw_anchor = { 0, 0 };
 		glm::vec2 draw_motion = { 0.0f, 0.0f }; // TAA: screen motion of the drawn unit since the last frame (0: static world)
@@ -147,6 +150,11 @@ struct D2GLApp {
 	} sprite_filter;
 
 	bool hd2d = true; // master switch of everything on the HD-2D tab, for quick before/after
+
+	struct { // perspective camera over the world (glide): vertices projected from their fake 3D position
+		bool active = false;
+		Range<float> strength = { 0.15f, 0.05f, 0.35f }; // 1000 / camera distance (game px)
+	} persp;
 
 	struct { // temporal anti-aliasing of the lit world (glide): jittered frames blended along camera and unit motion
 		bool active = true;
@@ -272,20 +280,39 @@ struct D2GLApp {
 
 extern D2GLApp App;
 
+// Perspective camera (see the game vertex shader): { distance D (game px, 0 off), screen center x, upward shift that
+// keeps the player centred, game height }. Scale 1 at the top edge, growing toward the camera.
+inline glm::vec4 perspParams(glm::vec2 gs)
+{
+	if (!App.persp.active || App.game.screen != GameScreen::InGame)
+		return glm::vec4(0.0f);
+	const float D = 1000.0f / App.persp.strength.value, cy = gs.y * 0.5f;
+	return { D, gs.x * 0.5f, cy * (D / (D - 1.7888544f * cy) - 1.0f), gs.y };
+}
+
+// Screen point (game px, y down) -> the flat-layout ground point under it (what the game picks and walks to).
+inline glm::vec2 perspScreenToGround(glm::vec2 s, glm::vec4 pp)
+{
+	const float D = pp.x, A = s.y + pp.z;
+	const float Y = A * D / (D + 1.7888544f * A);
+	const float f = D / (D - 1.7888544f * Y);
+	return { pp.y + (s.x - pp.y) / f, Y };
+}
+
 // HD-2D master switch: off parks every effect without touching its saved setting, on brings them back.
 inline void applyHD2D()
 {
 	static bool parked = false;
-	static bool saved[5] = {};
-	bool* flags[5] = { &App.sprite_filter.active, &App.taa.active, &App.anim_interp.active, &App.lighting.active, &App.depth.active };
+	static bool saved[6] = {};
+	bool* flags[6] = { &App.sprite_filter.active, &App.taa.active, &App.anim_interp.active, &App.lighting.active, &App.depth.active, &App.persp.active };
 	if (!App.hd2d && !parked) {
-		for (int i = 0; i < 5; i++) {
+		for (int i = 0; i < 6; i++) {
 			saved[i] = *flags[i];
 			*flags[i] = false;
 		}
 		parked = true;
 	} else if (App.hd2d && parked) {
-		for (int i = 0; i < 5; i++)
+		for (int i = 0; i < 6; i++)
 			*flags[i] = saved[i];
 		parked = false;
 	}

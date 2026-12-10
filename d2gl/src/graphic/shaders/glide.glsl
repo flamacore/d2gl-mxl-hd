@@ -32,6 +32,7 @@ uniform mat4 u_MVP;
 uniform vec4 u_Shadow; // x > 0: shadow pass (coverage per sample), yz: light ground point (game px), w: light height
 uniform vec4 u_ShadowOwner; // xy: foot point of the sprite the light belongs to (casts no shadow from it), z: max length
 uniform vec2 u_Jitter;      // TAA: sub-pixel offset of the world this frame (NDC)
+uniform vec4 u_Persp;       // perspective: x camera distance D (game px, 0 off), y screen center x, z upward shift (game px)
 
 out vec2 v_TexCoord;
 out vec4 v_Color1;
@@ -76,6 +77,19 @@ void main()
 	v_InterpP = Interp.zw;
 	v_Ground = vec3(Ground, Position.y);
 	v_Motion = Motion / 16.0;
+	// Perspective: world vertices (class set) move to where a perspective camera sees them. Each vertex knows its 3D
+	// position: floors height 0, cards and walls stand on their ground line, roofs carry their height. The scale is 1
+	// at the top edge's ground and grows toward the camera (c: nearness, 0 there), so the view never needs anything
+	// beyond what the game draws; the image is shifted up so the player stays centred. Homogeneous w keeps textures
+	// perspective-correct. The lighting pass maps pixels back (perspToOrtho).
+	if (u_Persp.x > 0.0 && ((TexIds.y >> 8) & 7) != 0 && u_Shadow.x <= 0.0) {
+		float h = Ground.y > 0.5 ? max(Ground.x - Position.y, 0.0) : 0.0;
+		float c = (5.0 * h + 4.0 * Position.y) * 0.4472136;
+		float wq = max((u_Persp.x - c) / u_Persp.x, 0.2);
+		vec2 s = vec2(u_Persp.y + (Position.x - u_Persp.y) / wq, Position.y / wq - u_Persp.z);
+		vec4 cp = u_MVP * vec4(s, 0.0, 1.0);
+		gl_Position = vec4(cp.xyz * wq, wq);
+	}
 	gl_Position.xy += u_Jitter * gl_Position.w;
 }
 
@@ -437,7 +451,10 @@ void main()
 	FragColorEmit = vec4(FragColor.rgb * emit, surface);
 	// Height above the ground line and the surface kind: 0 floor, 1 upright card (units, props, pillars), 2/3 left/right
 	// wall. Only opaque draws write it (the blend state keeps it for the rest), with the art's alpha.
-	FragHeight = vec4(v_Ground.y > 0.5 ? max(v_Ground.x - v_Ground.z, 0.0) : 0.0, v_Ground.y, 0.0, FragColor.a);
+	// Kinds 4 (foot for perspective only) and 5 (roof: height, floor kind) come from the perspective camera.
+	float gk = v_Ground.y;
+	bool gh = (gk > 0.5 && gk < 3.5) || gk > 4.5;
+	FragHeight = vec4(gh ? max(v_Ground.x - v_Ground.z, 0.0) : 0.0, gk < 3.5 ? gk : 0.0, 0.0, FragColor.a);
 	FragMotion = vec4(v_Motion, 0.0, FragColor.a);
 
 	FragColorMap = vec4(0.0);

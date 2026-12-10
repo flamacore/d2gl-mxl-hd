@@ -192,7 +192,9 @@ class Context {
 	std::unique_ptr<Texture> m_taa_history;         // last resolve, RGBA16F
 	bool m_taa_valid = false;
 	GLint m_jitter_loc = -2;
+	GLint m_persp_loc = -2;
 	void setJitter(glm::vec2 ndc);
+	void setPersp(glm::vec4 p);
 	PointLights m_point_lights;
 	std::unique_ptr<FrameBuffer> m_shadow_framebuffer;
 	std::vector<Vertex> m_casters; // world sprites that cast shadows this frame (color2 = packed foot point)

@@ -360,6 +360,15 @@ void Menu::draw()
 			ImGui::BeginDisabled(!App.hd2d);
 			childBegin("##hd1", true);
 				drawLabel("Image", m_colors[Color::Orange]);
+				if (ImGui::CollapsingHeader("Perspective Camera")) {
+					drawCheckbox_m("Perspective Camera", App.persp.active, "Views the world through a perspective camera: near things larger, far things smaller, parallax while scrolling.", persp)
+						saveBool("Graphic", "persp", App.persp.active);
+					ImGui::BeginDisabled(!App.persp.active);
+						drawSlider_m(float, "", App.persp.strength, "%.3f", "", persp_strength)
+							saveFloat("Graphic", "persp_strength", App.persp.strength.value);
+						drawDescription("Strength: higher = closer camera, stronger perspective.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
 				if (ImGui::CollapsingHeader("Sprite Filter")) {
 					drawCheckbox_m("Sprite Filter", App.sprite_filter.active, "Edge-preserving denoise per sprite (floors strongest, UI untouched).", sprite_filter)
 						saveBool("Graphic", "sprite_filter", App.sprite_filter.active);

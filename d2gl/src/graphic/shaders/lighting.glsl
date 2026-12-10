@@ -49,6 +49,7 @@ uniform sampler2D u_HeightTexture;  // x: height above the ground (game px), y: 
 uniform vec4 u_Depth;               // x: 3D lighting on, y: traced shadow strength (0 off), z: occluder thickness, w: shadowed lights
 uniform vec4 u_Depth2;              // x: light size (game px, soft shadows), y: shadow reach^2 (light radii), z: depth darkening, w: relief of walls and characters
 uniform int u_DepthDebug;
+uniform vec4 u_Persp;               // perspective camera: x distance D (game px, 0 off), y center x, z upward shift, w game height
 uniform vec4 u_Fog;                 // ground mist: x density (0 off), y layer height (game px), z time (s), w start (0 center, 1 far edge)
 
 in vec2 v_TexCoord;
@@ -68,18 +69,43 @@ float reliefHeight(vec2 uv, float h0)
 // ground depth runs twice as fast as screen y (isometric). The camera looks along -C, C = (0, 1, -2) / sqrt(5).
 vec3 worldPos(vec2 s, float h) { return vec3(s.x, h, 2.0 * (s.y - h)); }
 
+// Perspective camera (see the game vertex shader): flat-layout screen point s at height h <-> perspective screen
+// (game px, y up here; Y below is y down). Nearness c = (5 h + 4 Y) / sqrt(5), scale f = D / (D - c),
+// screen = (cx + (x - cx) f, Y f - shift).
+vec2 orthoToPersp(vec2 s, float h)
+{
+	if (u_Persp.x <= 0.0)
+		return s;
+	float Y = u_Persp.w - s.y;
+	float f = u_Persp.x / max(u_Persp.x - (5.0 * h + 4.0 * Y) * 0.4472136, 0.2 * u_Persp.x);
+	return vec2(u_Persp.y + (s.x - u_Persp.y) * f, u_Persp.w - (Y * f - u_Persp.z));
+}
+
+vec2 perspToOrtho(vec2 s, float h)
+{
+	if (u_Persp.x <= 0.0)
+		return s;
+	float D = u_Persp.x;
+	float A = u_Persp.w - s.y + u_Persp.z;
+	float Y = A * (D - 2.2360680 * h) / (D + 1.7888544 * A);
+	float f = D / (D - (5.0 * h + 4.0 * Y) * 0.4472136);
+	return vec2(u_Persp.y + (s.x - u_Persp.y) / f, u_Persp.w - Y);
+}
+
 // Is ray point Q hidden behind a card or wall drawn in front of it (nearer the camera, by less than its thickness)?
 // Alpha-exact: only drawn pixels are in the height buffer.
 float occludedAt(vec3 Q, vec2 px)
 {
-	vec2 s = vec2(Q.x, Q.y + Q.z * 0.5);
-	vec2 uv = s * px;
+	vec2 sp = orthoToPersp(vec2(Q.x, Q.y + Q.z * 0.5), Q.y); // where Q shows on screen
+	vec2 uv = sp * px;
 	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
 		return 0.0;
 	vec4 hb = textureLod(u_HeightTexture, uv, 0.0);
 	if (hb.y < 0.5)
 		return 0.0; // floors don't block
-	float behind = Q.z - 2.0 * (s.y - hb.x);
+	// how much nearer the camera the surface drawn there is than Q (ortho: 2 (height there - Q's height)), in z units
+	vec3 W = worldPos(perspToOrtho(sp, hb.x), hb.x);
+	float behind = 0.4 * ((W.y - 2.0 * W.z) - (Q.y - 2.0 * Q.z));
 	float thick = hb.y > 1.5 ? u_Depth.z * 3.0 : u_Depth.z;
 	return smoothstep(0.5, 3.0, behind) * (1.0 - smoothstep(thick * 0.6, thick, behind));
 }
@@ -149,15 +175,19 @@ void main()
 	vec3 albedo = texture(u_AlbedoTexture, v_TexCoord).rgb;
 
 	// Point lights: round, smooth falloff, flattened a bit vertically (isometric ground).
-	vec2 p = v_TexCoord * u_GameSize.xy;
+	// p: this pixel in the flat layout the game (and its lights, shadows, blobs) works in; pp: on screen.
+	vec2 pp = v_TexCoord * u_GameSize.xy;
+	vec4 hk = textureLod(u_HeightTexture, v_TexCoord, 0.0);
+	vec2 p = perspToOrtho(pp, hk.x);
+	vec2 uvo = p / u_GameSize.xy; // the 2D shadow masks are drawn in the flat layout
 
 	// Shadow mask, lightly blurred (one game px), only on surfaces that receive shadows.
 	float surface = texture(u_EmissionTexture, v_TexCoord).a; // 1 floor, 0.5 wall, 0.2 sprite, 0 glow
 	g_Surface = surface;
 	float occ_w = surface > 0.35 ? surface : 0.0; // floors full, walls half (as before), sprites none
-	vec4 occ = min(texture(u_ShadowTexture, v_TexCoord), 1.0) * occ_w;
-	vec4 occ2 = min(texture(u_ShadowTexture2, v_TexCoord), 1.0) * occ_w;
-	vec4 occ3 = min(texture(u_ShadowTexture3, v_TexCoord), 1.0) * occ_w;
+	vec4 occ = min(texture(u_ShadowTexture, uvo), 1.0) * occ_w;
+	vec4 occ2 = min(texture(u_ShadowTexture2, uvo), 1.0) * occ_w;
+	vec4 occ3 = min(texture(u_ShadowTexture3, uvo), 1.0) * occ_w;
 	float receiver = step(0.75, surface); // floors: blob shadows, contact shading
 	vec2 px = 1.0 / u_GameSize.xy;
 	float h0 = dot(albedo, vec3(0.3, 0.59, 0.11));
@@ -210,7 +240,6 @@ void main()
 	}
 
 	// 3D: position and normal of this pixel. Normals: floor up, cards face the camera, walls face out along their base.
-	vec4 hk = textureLod(u_HeightTexture, v_TexCoord, 0.0);
 	int kind = u_Depth.x > 0.0 ? int(hk.y + 0.5) : 0;
 	vec3 P = worldPos(p, hk.x);
 	vec3 N = vec3(0.0, 1.0, 0.0), T = vec3(1.0, 0.0, 0.0), B = vec3(0.0, 0.0, 1.0);
@@ -369,7 +398,7 @@ void main()
 		vec3 acc = vec3(0.0);
 		for (int k = 0; k < STEPS; k++) {
 			float y = H - (float(k) + jitter) * dy;
-			float sigma = 0.03 * u_Fog.x * mistDensity(worldPos(p, y), o);
+			float sigma = 0.03 * u_Fog.x * mistDensity(worldPos(perspToOrtho(pp, y), y), o); // along the perspective ray
 			if (sigma <= 0.0)
 				continue;
 			float a = 1.0 - exp(-sigma * ds);

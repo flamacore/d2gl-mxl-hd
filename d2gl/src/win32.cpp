@@ -19,6 +19,7 @@
 #include "pch.h"
 #include "win32.h"
 #include "d2/common.h"
+#include "d2/funcs.h"
 #include "helpers.h"
 #include "modules/hd_cursor.h"
 #include "option/menu.h"
@@ -309,6 +310,20 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 			y = (int)((float)glm::max(y - App.viewport.offset.y, 0) * App.cursor.unscale.y);
 			x = glm::min(x, (int)App.game.size.x);
 			y = glm::min(y, (int)App.game.size.y);
+
+			// Perspective: over the world, the game gets the flat-layout ground point under the pointer (it picks and
+			// walks there); the cursor is drawn shifted back under the pointer. Not over the bottom bar or side panels.
+			App.game.cursor_shift = { 0.0f, 0.0f };
+			if (const glm::vec4 pp = perspParams(glm::vec2(App.game.size)); pp.x > 0.0f && !d2::isEscMenuOpen()) {
+				const glm::vec2 gs = glm::vec2(App.game.size);
+				const bool panel = ((App.game.screen_panels & 1) && x >= gs.x * 0.5f) || ((App.game.screen_panels & 2) && x < gs.x * 0.5f);
+				if (y < gs.y - 64.0f && !panel) {
+					const glm::vec2 o = perspScreenToGround({ (float)x, (float)y }, pp);
+					App.game.cursor_shift = { (float)x - o.x, (float)y - o.y };
+					x = glm::clamp((int)std::round(o.x), 0, (int)gs.x);
+					y = glm::clamp((int)std::round(o.y), 0, (int)gs.y);
+				}
+			}
 
 			lParam = MAKELPARAM(x, y);
 

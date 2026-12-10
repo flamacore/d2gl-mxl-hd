@@ -328,6 +328,7 @@ Context::Context()
 			{ BindingType::Texture, "u_Texture", TEXTURE_SLOT_PREFX, &m_prefx_texture },
 			{ BindingType::Texture, "u_History", TEXTURE_SLOT_TAA, &m_taa_history },
 			{ BindingType::FBTexture, "u_Motion", TEXTURE_SLOT_MOTION, &m_game_framebuffer, 7 },
+			{ BindingType::FBTexture, "u_Height", TEXTURE_SLOT_HEIGHT, &m_game_framebuffer, 6 },
 		};
 		m_taa_pipeline = Context::createPipeline(taa_pipeline_ci);
 		m_taa_pipeline->setUniformMat4f("u_MVP", glm::ortho(-1.0f, 1.0f, -1.0f, 1.0f));
@@ -466,6 +467,8 @@ void Context::renderThread(void* context)
 			const uint32_t k = frame_no % 8 + 1;
 			const glm::vec2 rs = glm::vec2(cmd->m_game_size * RENDERSCALE());
 			ctx->setJitter(taa_now ? glm::vec2(halton(k, 2) - 0.5f, halton(k, 3) - 0.5f) * 2.0f / rs : glm::vec2(0.0f));
+			const glm::vec2 gs = glm::vec2(cmd->m_game_size);
+			ctx->setPersp(perspParams(gs));
 		}
 
 		for (uint32_t i = 0; i < cmd->m_count; i++) {
@@ -711,6 +714,7 @@ void Context::renderThread(void* context)
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Origin", { pl.origin, 0.0f, 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Depth2", { App.shadows.softness.value, App.shadows.reach.value * App.shadows.reach.value, App.depth.fog.value, App.lighting.relief_objects.value });
 					ctx->m_lighting_pipeline->setUniform1i("u_DepthDebug", App.depth.active && App.depth.debug ? 1 : 0);
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Persp", perspParams(gs));
 					static const auto fog_t0 = std::chrono::steady_clock::now(); // the mist drifts in real time
 					const float fog_t = std::chrono::duration<float>(std::chrono::steady_clock::now() - fog_t0).count();
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Fog", { App.fog.active ? App.fog.density.value : 0.0f, App.fog.height.value, fog_t, App.fog.start.value });
@@ -736,6 +740,7 @@ void Context::renderThread(void* context)
 					ctx->bindPipeline(ctx->m_taa_pipeline);
 					ctx->m_taa_pipeline->setUniformVec4f("u_TAA", { cmd->m_light_shift.x / gs.x, -cmd->m_light_shift.y / gs.y, App.taa.blend.value, valid ? 1.0f : 0.0f });
 					ctx->m_taa_pipeline->setUniformVec4f("u_TAAMotion", { 1.0f / gs.x, 1.0f / gs.y, 0.0f, 0.0f });
+					ctx->m_taa_pipeline->setUniformVec4f("u_Persp", perspParams(gs));
 					ctx->drawQuad();
 					ctx->m_taa_history->fillFromBuffer(ctx->m_taa_framebuffer);
 					// the result replaces the game image; FrameBuffer's binding cache still holds the TAA framebuffer
@@ -1008,6 +1013,16 @@ void Context::onShaderChange()
 }
 
 // glProgramUniform (GL 4.1): Pipeline::setUniform* would bind the game program at blend index 0 mid-frame
+void Context::setPersp(glm::vec4 p)
+{
+	if (!glProgramUniform4f)
+		return;
+	if (m_persp_loc == -2)
+		m_persp_loc = glGetUniformLocation(m_game_pipeline->getId(), "u_Persp");
+	if (m_persp_loc >= 0)
+		glProgramUniform4f(m_game_pipeline->getId(), m_persp_loc, p.x, p.y, p.z, p.w);
+}
+
 void Context::setJitter(glm::vec2 ndc)
 {
 	if (!glProgramUniform2f)
@@ -1253,9 +1268,12 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 	if (m_vertices.count >= MAX_VERTICES - 4)
 		flushVertices();
 
+	// Perspective: the game draws the cursor (and the item it holds) at the mouse position it was given, which is the
+	// flat-layout point under the pointer; move it back under the real pointer.
+	const glm::vec2 cshift = (App.game.draw_stage == DrawStage::Cursor || App.game.draw_stage == DrawStage::CursorItem) ? App.game.cursor_shift : glm::vec2(0.0f);
 	m_vertices.ptr->position = {
-		glm::detail::toFloat16(vertex->x - (float)offset.x),
-		glm::detail::toFloat16(vertex->y - (float)offset.y),
+		glm::detail::toFloat16(vertex->x - (float)offset.x + cshift.x),
+		glm::detail::toFloat16(vertex->y - (float)offset.y + cshift.y),
 	};
 	m_vertices.ptr->tex_coord = {
 		((float)((uint32_t)vertex->s >> m_vertex_params.tex_shift) + (float)m_vertex_params.offsets.x) / (512.0f + fix.x),
@@ -1278,6 +1296,14 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 	m_vertices.ptr->interp = { 0, 0, 0, 0 };
 	m_vertices.ptr->ground = { 0, 0 };
 	m_vertices.ptr->motion = { 0, 0 };
+	// Perspective needs every world vertex's ground line: roofs sit their roof height above it (kind 5); other unit
+	// draws (spells, overlays, see-through sprites) stand on their unit's foot (kind 4; cards and walls set theirs below).
+	if (App.persp.active && App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World && !d2::currently_drawing_weather_particles) {
+		if (App.game.draw_class == 7)
+			m_vertices.ptr->ground = { (int16_t)glm::clamp(vertex->y - (float)offset.y + (float)App.game.roof_height, -32000.0f, 32000.0f), 5 };
+		else if (App.game.anchor_valid && App.game.draw_class != 4)
+			m_vertices.ptr->ground = { (int16_t)glm::clamp(App.game.draw_anchor.y - offset.y, -32000, 32000), 4 };
+	}
 	if (App.game.anchor_valid && App.taa.active && App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World) {
 		const glm::vec2 m = glm::clamp(glm::round(App.game.draw_motion * 16.0f), -32000.0f, 32000.0f);
 		m_vertices.ptr->motion = { (int16_t)m.x, (int16_t)m.y };

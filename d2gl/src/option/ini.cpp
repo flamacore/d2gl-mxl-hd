@@ -198,6 +198,9 @@ void saveIni()
 		"sprite_filter_steer=%s\n\n"
 		"; hd2d: master switch of the HD-2D tab (false parks all of it, settings kept).\n"
 		"hd2d=%s\n"
+		"; persp: perspective camera over the world; persp_strength: 0.05-0.35 (1000 / camera distance in game px).\n"
+		"persp=%s\n"
+		"persp_strength=%.3f\n"
 		"taa=%s\n"
 		"taa_blend=%.3f\n\n"
 		"; Dynamic lighting: glowing effects (spells, fire, auras) light the scene (glide only).\n"
@@ -281,6 +284,8 @@ void saveIni()
 		App.sprite_filter.sigma.value,
 		boolString(App.sprite_filter.steer),
 		boolString(App.hd2d),
+		boolString(App.persp.active),
+		App.persp.strength.value,
 		boolString(App.taa.active),
 		App.taa.blend.value,
 		boolString(App.lighting.active),
@@ -461,6 +466,8 @@ void loadIni()
 		App.sprite_filter.steer = getBool("Graphic", "sprite_filter_steer", App.sprite_filter.steer);
 		App.taa.active = getBool("Graphic", "taa", App.taa.active);
 		App.hd2d = getBool("Graphic", "hd2d", App.hd2d);
+		App.persp.active = getBool("Graphic", "persp", App.persp.active);
+		App.persp.strength.value = getFloat("Graphic", "persp_strength", App.persp.strength);
 		App.taa.blend.value = getFloat("Graphic", "taa_blend", App.taa.blend);
 
 		App.lighting.active = getBool("Graphic", "lighting", App.lighting.active);

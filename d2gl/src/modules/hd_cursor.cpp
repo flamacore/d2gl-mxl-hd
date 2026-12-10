@@ -39,7 +39,8 @@ CursorObject::CursorObject(const std::unique_ptr<Texture>& texture, const std::s
 void CursorObject::draw(uint8_t frame)
 {
 	glm::ivec2 pos = d2::getCursorPos();
-	m_object->setPosition({ (float)pos.x - m_offset.x, (float)pos.y - m_offset.y });
+	const glm::vec2 shift = App.game.screen == GameScreen::InGame ? App.game.cursor_shift : glm::vec2(0.0f); // perspective: back under the pointer
+	m_object->setPosition({ (float)pos.x - m_offset.x + shift.x, (float)pos.y - m_offset.y + shift.y });
 	m_object->setTexIds({ m_start_layer + frame - 1, 0 });
 
 	App.context->pushObject(m_object);

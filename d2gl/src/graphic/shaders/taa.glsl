@@ -32,6 +32,29 @@ uniform vec4 u_TAAMotion;    // xy: 1 / game size
 in vec2 v_TexCoord;
 
 uniform sampler2D u_Motion;  // xy: game px a unit's pixel moved since the last frame (y down), 0: static world
+uniform sampler2D u_Height;  // x: height above the ground (game px)
+uniform vec4 u_Persp;        // perspective camera: x distance D (game px, 0 off), y center x, z upward shift, w game height
+
+// see lighting.glsl
+vec2 orthoToPersp(vec2 s, float h)
+{
+	if (u_Persp.x <= 0.0)
+		return s;
+	float Y = u_Persp.w - s.y;
+	float f = u_Persp.x / max(u_Persp.x - (5.0 * h + 4.0 * Y) * 0.4472136, 0.2 * u_Persp.x);
+	return vec2(u_Persp.y + (s.x - u_Persp.y) * f, u_Persp.w - (Y * f - u_Persp.z));
+}
+
+vec2 perspToOrtho(vec2 s, float h)
+{
+	if (u_Persp.x <= 0.0)
+		return s;
+	float D = u_Persp.x;
+	float A = u_Persp.w - s.y + u_Persp.z;
+	float Y = A * (D - 2.2360680 * h) / (D + 1.7888544 * A);
+	float f = D / (D - (5.0 * h + 4.0 * Y) * 0.4472136);
+	return vec2(u_Persp.y + (s.x - u_Persp.y) / f, u_Persp.w - Y);
+}
 
 vec3 toYCoCg(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 toRGB(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
@@ -51,7 +74,13 @@ void main()
 	vec3 sigma = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
 
 	vec2 m = texture(u_Motion, v_TexCoord).xy;
-	vec2 huv = v_TexCoord - (any(notEqual(m, vec2(0.0))) ? vec2(m.x, -m.y) * u_TAAMotion.xy : u_TAA.xy);
+	vec2 shift = any(notEqual(m, vec2(0.0))) ? vec2(m.x, -m.y) : u_TAA.xy / u_TAAMotion.xy; // game px, y up
+	vec2 huv = v_TexCoord - shift * u_TAAMotion.xy;
+	if (u_Persp.x > 0.0) { // under perspective the move is made in the flat layout, then seen through the camera
+		float h = texture(u_Height, v_TexCoord).x;
+		vec2 gs = 1.0 / u_TAAMotion.xy;
+		huv = orthoToPersp(perspToOrtho(v_TexCoord * gs, h) - shift, h) * u_TAAMotion.xy;
+	}
 	if (u_TAA.w < 0.5 || any(lessThan(huv, vec2(0.0))) || any(greaterThan(huv, vec2(1.0)))) {
 		FragColor = vec4(toRGB(cur), 1.0);
 		return;
