@@ -718,6 +718,7 @@ void Context::renderThread(void* context)
 					const PerspCam cam = perspCamera(gs);
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Persp", cam.p);
 					ctx->m_lighting_pipeline->setUniformVec4f("u_PerspK", cam.k);
+					ctx->m_lighting_pipeline->setUniformVec4f("u_POM", { App.pom.active ? App.pom.depth.value : 0.0f, 0.0f, 0.0f, 0.0f });
 					static const auto fog_t0 = std::chrono::steady_clock::now(); // the mist drifts in real time
 					const float fog_t = std::chrono::duration<float>(std::chrono::steady_clock::now() - fog_t0).count();
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Fog", { App.fog.active ? App.fog.density.value : 0.0f, App.fog.height.value, fog_t, App.fog.start.value });

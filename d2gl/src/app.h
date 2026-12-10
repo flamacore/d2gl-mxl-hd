@@ -158,6 +158,11 @@ struct D2GLApp {
 		Range<float> zoom = { 1.0f, 0.9f, 1.4f };        // 1 = the flat game's scale at the player
 	} persp;
 
+	struct { // parallax occlusion of floor and wall bumps under the perspective camera (lighting pass)
+		bool active = false;
+		Range<float> depth = { 10.0f, 2.0f, 32.0f }; // bump depth (game px)
+	} pom;
+
 	struct { // tilt-shift depth of field on the lit world (needs TAA: runs on its resolved frame)
 		bool active = false;
 		Range<float> blur = { 3.0f, 0.5f, 8.0f };     // max blur radius (game px)
@@ -318,16 +323,16 @@ inline glm::vec2 perspScreenToGround(glm::vec2 s, const PerspCam& cam)
 inline void applyHD2D()
 {
 	static bool parked = false;
-	static bool saved[7] = {};
-	bool* flags[7] = { &App.sprite_filter.active, &App.taa.active, &App.anim_interp.active, &App.lighting.active, &App.depth.active, &App.persp.active, &App.dof.active };
+	static bool saved[8] = {};
+	bool* flags[8] = { &App.sprite_filter.active, &App.taa.active, &App.anim_interp.active, &App.lighting.active, &App.depth.active, &App.persp.active, &App.dof.active, &App.pom.active };
 	if (!App.hd2d && !parked) {
-		for (int i = 0; i < 7; i++) {
+		for (int i = 0; i < 8; i++) {
 			saved[i] = *flags[i];
 			*flags[i] = false;
 		}
 		parked = true;
 	} else if (App.hd2d && parked) {
-		for (int i = 0; i < 7; i++)
+		for (int i = 0; i < 8; i++)
 			*flags[i] = saved[i];
 		parked = false;
 	}

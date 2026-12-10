@@ -375,6 +375,15 @@ void Menu::draw()
 						drawDescription("Zoom: 1 = the original game's scale at your character; below 1 shows a little past the game's view at the top corners.", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
+				if (ImGui::CollapsingHeader("Parallax Depth##hdr")) {
+					drawCheckbox_m("Parallax Depth", App.pom.active, "Parallax occlusion: floor stones and wall relief get real depth that shifts as the camera moves. Needs the perspective camera and dynamic lighting.", pom)
+						saveBool("Graphic", "pom", App.pom.active);
+					ImGui::BeginDisabled(!App.pom.active);
+						drawSlider_m(float, "", App.pom.depth, "%.0f", "", pom_depth)
+							saveFloat("Graphic", "pom_depth", App.pom.depth.value);
+						drawDescription("Depth: how deep the bumps go (game px).", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
 				if (ImGui::CollapsingHeader("Depth of Field##hdr")) {
 					drawCheckbox_m("Depth of Field", App.dof.active, "Tilt-shift blur of things far behind or in front of your character. Needs TAA.", dof)
 						saveBool("Graphic", "dof", App.dof.active);

@@ -204,6 +204,9 @@ void saveIni()
 		"persp_strength=%.3f\n"
 		"persp_tilt=%.3f\n"
 		"persp_zoom=%.3f\n"
+		"; pom: parallax occlusion of floor and wall bumps (needs persp); pom_depth: 2-32 game px.\n"
+		"pom=%s\n"
+		"pom_depth=%.3f\n"
 		"; dof: tilt-shift depth of field (needs taa); dof_blur: 0.5-8 game px; dof_focus: 0-300 game px kept sharp.\n"
 		"dof=%s\n"
 		"dof_blur=%.3f\n"
@@ -295,6 +298,8 @@ void saveIni()
 		App.persp.strength.value,
 		App.persp.tilt.value,
 		App.persp.zoom.value,
+		boolString(App.pom.active),
+		App.pom.depth.value,
 		boolString(App.dof.active),
 		App.dof.blur.value,
 		App.dof.focus.value,
@@ -482,6 +487,8 @@ void loadIni()
 		App.persp.strength.value = getFloat("Graphic", "persp_strength", App.persp.strength);
 		App.persp.tilt.value = getFloat("Graphic", "persp_tilt", App.persp.tilt);
 		App.persp.zoom.value = getFloat("Graphic", "persp_zoom", App.persp.zoom);
+		App.pom.active = getBool("Graphic", "pom", App.pom.active);
+		App.pom.depth.value = getFloat("Graphic", "pom_depth", App.pom.depth);
 		App.dof.active = getBool("Graphic", "dof", App.dof.active);
 		App.dof.blur.value = getFloat("Graphic", "dof_blur", App.dof.blur);
 		App.dof.focus.value = getFloat("Graphic", "dof_focus", App.dof.focus);

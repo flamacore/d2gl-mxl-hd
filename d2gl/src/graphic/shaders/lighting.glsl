@@ -51,6 +51,7 @@ uniform vec4 u_Depth2;              // x: light size (game px, soft shadows), y:
 uniform int u_DepthDebug;
 uniform vec4 u_Persp;               // perspective camera: x distance D (game px, 0 off), y center x, z upward shift, w game height
 uniform vec4 u_PerspK;              // x height nearness kh, y depth nearness ky, z zoom
+uniform vec4 u_POM;                 // parallax occlusion: x bump depth (game px, 0 off)
 uniform vec4 u_Fog;                 // ground mist: x density (0 off), y layer height (game px), z time (s), w start (0 center, 1 far edge)
 
 in vec2 v_TexCoord;
@@ -95,6 +96,47 @@ vec2 perspToOrtho(vec2 s, float h)
 	float Y = A * (D - u_PerspK.x * h) / (D + u_PerspK.y * A);
 	float f = D / (D - u_PerspK.x * h - u_PerspK.y * Y);
 	return vec2(u_Persp.y + (s.x - u_Persp.y) / f, u_Persp.w - Y);
+}
+
+// Parallax occlusion (perspective camera only). Bump height 0..1: brightness against its surroundings (a blurred mip),
+// so the tiles' baked large-scale lighting doesn't count as height; another surface counts as the lowest.
+float pomHeight(vec2 uv, float tag)
+{
+	if (abs(textureLod(u_EmissionTexture, uv, 0.0).a - tag) > 0.1)
+		return 0.0;
+	float l = dot(textureLod(u_AlbedoTexture, uv, u_GI.y - 3.0).rgb, vec3(0.3, 0.59, 0.11)); // ~2 game px: no dither noise
+	float m = dot(textureLod(u_AlbedoTexture, uv, u_GI.y).rgb, vec3(0.3, 0.59, 0.11));
+	return clamp(0.5 + (l - m) * 5.0, 0.0, 1.0);
+}
+
+// The art already holds the isometric part of its bumps; the camera adds a lean of raised points away from (cx, above
+// the top edge), growing with nearness (see the game vertex shader). Floors: height raises nearness by kh per px; walls:
+// relief juts toward the camera, a weaker share of ky. The texel shown is where the view ray first dips under the bumps.
+vec2 pomCoord(vec2 pp)
+{
+	float tag = textureLod(u_EmissionTexture, v_TexCoord, 0.0).a;
+	if (u_POM.x <= 0.0 || u_Persp.x <= 0.0 || tag < 0.35)
+		return v_TexCoord;
+	vec2 C = vec2(u_Persp.y, u_Persp.w * 0.5);
+	vec2 s0 = C + (pp - C) / u_PerspK.z; // before zoom
+	float Y = u_Persp.w - perspToOrtho(pp, 0.0).y;
+	float k = tag > 0.75 ? u_PerspK.x : 0.35 * u_PerspK.y;
+	vec2 lean = vec2(s0.x - u_Persp.y, s0.y - u_Persp.w - u_Persp.z); // y up
+	vec2 delta = lean * (u_POM.x * k * u_PerspK.z / max(u_Persp.x - u_PerspK.y * Y, 0.2 * u_Persp.x)) / u_GameSize.xy;
+	const int N = 24;
+	float prev_layer = 1.0, prev_diff = -1.0, layer = 0.0;
+	for (int i = 0; i <= N; i++) {
+		float l = 1.0 - float(i) / float(N);
+		float diff = pomHeight(v_TexCoord - delta * (l - 0.5), tag) - l;
+		if (diff >= 0.0) {
+			layer = i == 0 ? 1.0 : mix(prev_layer, l, prev_diff / (prev_diff - diff));
+			break;
+		}
+		prev_layer = l;
+		prev_diff = diff;
+	}
+	vec2 uv = v_TexCoord - delta * (layer - 0.5);
+	return abs(textureLod(u_EmissionTexture, uv, 0.0).a - tag) > 0.1 ? v_TexCoord : uv;
 }
 
 // Is ray point Q hidden behind a card or wall drawn in front of it (nearer the camera, by less than its thickness)?
@@ -176,18 +218,19 @@ float mistDensity(vec3 Q, vec3 o)
 
 void main()
 {
-	vec3 scene = texture(u_SceneTexture, v_TexCoord).rgb;
-	vec3 albedo = texture(u_AlbedoTexture, v_TexCoord).rgb;
+	vec2 pp = v_TexCoord * u_GameSize.xy;
+	vec4 hk = textureLod(u_HeightTexture, v_TexCoord, 0.0);
+	vec2 tc = pomCoord(pp); // texture reads of the surface go through the parallax
+	vec3 scene = texture(u_SceneTexture, tc).rgb;
+	vec3 albedo = texture(u_AlbedoTexture, tc).rgb;
 
 	// Point lights: round, smooth falloff, flattened a bit vertically (isometric ground).
 	// p: this pixel in the flat layout the game (and its lights, shadows, blobs) works in; pp: on screen.
-	vec2 pp = v_TexCoord * u_GameSize.xy;
-	vec4 hk = textureLod(u_HeightTexture, v_TexCoord, 0.0);
 	vec2 p = perspToOrtho(pp, hk.x);
 	vec2 uvo = p / u_GameSize.xy; // the 2D shadow masks are drawn in the flat layout
 
 	// Shadow mask, lightly blurred (one game px), only on surfaces that receive shadows.
-	float surface = texture(u_EmissionTexture, v_TexCoord).a; // 1 floor, 0.5 wall, 0.2 sprite, 0 glow
+	float surface = texture(u_EmissionTexture, tc).a; // 1 floor, 0.5 wall, 0.2 sprite, 0 glow
 	g_Surface = surface;
 	float occ_w = surface > 0.35 ? surface : 0.0; // floors full, walls half (as before), sprites none
 	vec4 occ = min(texture(u_ShadowTexture, uvo), 1.0) * occ_w;
@@ -209,7 +252,7 @@ void main()
 			for (int c = -1; c <= 1; c++) {
 				for (int k = 1; k <= 6; k++) {
 					float d = len * float(k * k) / 36.0;
-					float s = textureLod(u_EmissionTexture, v_TexCoord + vec2(float(c) * blur, d) * px, 0.0).a;
+					float s = textureLod(u_EmissionTexture, tc + vec2(float(c) * blur, d) * px, 0.0).a;
 					if (s > 0.1 && s < 0.75) {
 						ao += (1.0 - d / len) / 3.0;
 						break;
@@ -220,13 +263,13 @@ void main()
 		// cavity: (blurred) center vs. a ring around it
 		float hc = h0;
 		if (blur > 0.0)
-			hc = (h0 + reliefHeight(v_TexCoord + vec2(blur, 0.0) * px, h0) + reliefHeight(v_TexCoord - vec2(blur, 0.0) * px, h0) +
-				reliefHeight(v_TexCoord + vec2(0.0, blur) * px, h0) + reliefHeight(v_TexCoord - vec2(0.0, blur) * px, h0)) / 5.0;
+			hc = (h0 + reliefHeight(tc + vec2(blur, 0.0) * px, h0) + reliefHeight(tc - vec2(blur, 0.0) * px, h0) +
+				reliefHeight(tc + vec2(0.0, blur) * px, h0) + reliefHeight(tc - vec2(0.0, blur) * px, h0)) / 5.0;
 		float ring = 0.0;
 		float r = max(u_AOParams.w, blur + 1.0);
 		for (int k = 0; k < 8; k++) {
 			vec2 o = vec2(cos(float(k) * 0.785398), sin(float(k) * 0.785398)) * r;
-			ring += reliefHeight(v_TexCoord + o * px, h0);
+			ring += reliefHeight(tc + o * px, h0);
 		}
 		float cavity = clamp((ring / 8.0 - hc) * 4.0, 0.0, 1.0);
 		ao = 1.0 - (1.0 - ao * u_AOParams.x) * (1.0 - cavity * u_AOParams.z);
@@ -239,8 +282,8 @@ void main()
 	if (relief > 0.0) {
 		// Slope over 1 and 2 px: the wider one calms the tiles' dithering into broader bumps.
 		vec2 dx = vec2(px.x, 0.0), dy = vec2(0.0, px.y);
-		float gx = reliefHeight(v_TexCoord + dx, h0) - reliefHeight(v_TexCoord - dx, h0) + 0.5 * (reliefHeight(v_TexCoord + 2.0 * dx, h0) - reliefHeight(v_TexCoord - 2.0 * dx, h0));
-		float gy = reliefHeight(v_TexCoord + dy, h0) - reliefHeight(v_TexCoord - dy, h0) + 0.5 * (reliefHeight(v_TexCoord + 2.0 * dy, h0) - reliefHeight(v_TexCoord - 2.0 * dy, h0));
+		float gx = reliefHeight(tc + dx, h0) - reliefHeight(tc - dx, h0) + 0.5 * (reliefHeight(tc + 2.0 * dx, h0) - reliefHeight(tc - 2.0 * dx, h0));
+		float gy = reliefHeight(tc + dy, h0) - reliefHeight(tc - dy, h0) + 0.5 * (reliefHeight(tc + 2.0 * dy, h0) - reliefHeight(tc - 2.0 * dy, h0));
 		n = normalize(vec3(-gx * relief, -gy * relief, 1.0)); // y up, like p and the light positions
 	}
 
@@ -272,7 +315,7 @@ void main()
 	}
 
 	// Wet ground: water collects in the cracks (darker than their surroundings) and everywhere a little.
-	vec3 around = textureLod(u_AlbedoTexture, v_TexCoord, u_GI.y).rgb;
+	vec3 around = textureLod(u_AlbedoTexture, tc, u_GI.y).rgb;
 	float wet = 0.0;
 	if (u_Wet.x > 0.0 && receiver > 0.5)
 		wet = u_Wet.x * clamp(0.45 + (dot(around, vec3(0.3, 0.59, 0.11)) - h0) * 6.0, 0.0, 1.0);
@@ -332,7 +375,7 @@ void main()
 			float H = 4.0 * relief, base_h = h0 * H, rs = 0.0;
 			for (int k = 1; k <= 5; k++) {
 				float s = float(k) * 1.25;
-				float hs = reliefHeight(v_TexCoord + dir * s * px, h0) * H;
+				float hs = reliefHeight(tc + dir * s * px, h0) * H;
 				rs = max(rs, clamp((hs - base_h - s * rise) * 0.6, 0.0, 1.0));
 			}
 			shade *= 1.0 - 0.85 * rs;
@@ -364,7 +407,7 @@ void main()
 
 	// Darken the game's own image (gamma curve keeps highlights) so added light has room;
 	// emitters themselves stay bright.
-	vec3 e0 = texture(u_EmissionTexture, v_TexCoord).rgb;
+	vec3 e0 = texture(u_EmissionTexture, tc).rgb;
 	float emitter = smoothstep(0.1, 0.5, max(e0.r, max(e0.g, e0.b))); // faint glows don't undarken their whole box
 	float d = u_Lighting.z;
 	vec3 dark = pow(scene, vec3(1.0 + d * 0.8)) * (1.0 - min(d * 0.4, 0.85));
@@ -396,7 +439,7 @@ void main()
 		float dy = (H - hk.x) / float(STEPS);
 		float ds = dy * 2.236; // path length per step: the ray rises 1 per sqrt(5)
 		vec3 o = vec3(-u_Origin.x, 0.0, -2.0 * u_Origin.y); // screen -> world anchored
-		vec3 env = textureLod(u_AlbedoTexture, v_TexCoord, u_GI.y + 1.0).rgb;
+		vec3 env = textureLod(u_AlbedoTexture, tc, u_GI.y + 1.0).rgb;
 		vec3 amb = mix(vec3(dot(env, vec3(0.3, 0.59, 0.11))), env, 0.35) * 1.5 * (1.0 - min(d * 0.4, 0.85));
 		vec3 glow = light * (u_Lighting.x * 0.45);
 		float T = 1.0;
