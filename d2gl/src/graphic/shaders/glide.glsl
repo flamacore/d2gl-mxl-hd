@@ -24,6 +24,7 @@ layout(location = 2) in vec4 Color1;
 layout(location = 3) in vec4 Color2;
 layout(location = 4) in ivec2 TexIds;
 layout(location = 5) in uvec4 Flags;
+layout(location = 6) in vec4 Interp; // animation interpolation: slot + 1, t * 10000, previous-frame texel xy
 
 uniform mat4 u_MVP;
 uniform vec4 u_Shadow; // x > 0: shadow pass (coverage per sample), yz: light ground point (game px), w: light height
@@ -34,6 +35,8 @@ out vec4 v_Color1;
 out vec4 v_Color2;
 flat out ivec2 v_TexIds;
 flat out uvec4 v_Flags;
+flat out vec2 v_InterpA; // x: history slot + 1 (0: off), y: blend progress toward the current frame
+out vec2 v_InterpP;      // texel in the previous frame
 
 void main()
 {
@@ -64,6 +67,8 @@ void main()
 	v_Color2 = Color2.abgr;
 	v_TexIds = TexIds;
 	v_Flags = Flags;
+	v_InterpA = vec2(Interp.x, Interp.y / 10000.0);
+	v_InterpP = Interp.zw;
 }
 
 // =============================================================
@@ -90,10 +95,33 @@ in vec4 v_Color1;
 in vec4 v_Color2;
 flat in ivec2 v_TexIds;
 flat in uvec4 v_Flags;
+flat in vec2 v_InterpA;
+in vec2 v_InterpP;
 
 // v_TexIds.y: bits 0-3 log2(width), 4-7 log2(height), 8-10 class (0 ui, 1 sprite, 2 ground, 3 wall, 4 shadow),
 // 11-12 blend index (0 opaque, 1 multiply, 2 additive, 3 alpha).
 // ponytail: per-class strengths hardcoded, expose in ini if tuning per class matters.
+const int INTERP_FIRST_LAYER = 512; // AnimInterp::FIRST_LAYER
+const int INTERP_FLOW_LAYER = 576;  // AnimInterp::FLOW_LAYER
+vec2 g_CurOffset = vec2(0.0);       // warp of the current frame's texel lookups (animation interpolation)
+
+// Motion of the previous frame at texel q (8x8 cells, bilinear between cell centres), in texels.
+vec2 interpFlow(int slot, vec2 q)
+{
+	ivec2 base = ivec2((slot % 8) * 64, ((slot / 8) % 16) * 32);
+	int layer = INTERP_FLOW_LAYER + slot / 128;
+	vec2 c = q / 8.0 - 0.5;
+	ivec2 c0 = ivec2(floor(c));
+	vec2 f = c - vec2(c0);
+	vec2 m[4];
+	for (int i = 0; i < 4; i++) {
+		ivec2 cell = clamp(c0 + ivec2(i & 1, i >> 1), ivec2(0), ivec2(31));
+		float dx = texelFetch(u_Texture, ivec3(base + ivec2(cell.x * 2, cell.y), layer), 0).r * 255.0;
+		float dy = texelFetch(u_Texture, ivec3(base + ivec2(cell.x * 2 + 1, cell.y), layer), 0).r * 255.0;
+		m[i] = (vec2(dx, dy) - 128.0) / 4.0;
+	}
+	return mix(mix(m[0], m[1], f.x), mix(m[2], m[3], f.x), f.y);
+}
 const float EFFECT_SPRITE = 0.65; // inherent dimming of additive effect sprites, on top of the slider
 const float CLASS_STRENGTH[5] = float[](0.0, 0.5, 1.0, 0.75, 0.0);
 
@@ -125,9 +153,9 @@ float cdf(vec4 a, vec4 b) { vec4 d = abs(a - b); return d.r + d.g + d.b + d.a; }
 vec3 spriteSample(float amount, bool ckey, out float coverage)
 {
 	ivec2 dim = ivec2(1 << (v_TexIds.y & 15), 1 << ((v_TexIds.y >> 4) & 15));
-	vec2 tpf = v_TexCoord * 512.0;
+	vec2 tpf = v_TexCoord * 512.0 + g_CurOffset;
 	ivec2 tp = ivec2(floor(tpf));
-	ivec2 lo = (tp / max(dim.x, dim.y)) * max(dim.x, dim.y);
+	ivec2 lo = (ivec2(floor(v_TexCoord * 512.0)) / max(dim.x, dim.y)) * max(dim.x, dim.y); // the sprite's own atlas cell
 	ivec2 hi = lo + dim - 1;
 
 	for (int y = -2; y <= 2; y++)
@@ -226,17 +254,45 @@ void main()
 		bool ckey = v_Flags.x == 1u;
 		vec4 color;
 
+		// Animation interpolation: motion between the previous and current frame warps both toward time t.
+		bool interp = v_InterpA.x > 0.5;
+		int islot = int(v_InterpA.x + 0.5) - 1;
+		float it = v_InterpA.y;
+		vec2 iflow = interp ? interpFlow(islot, v_InterpP) : vec2(0.0);
+		g_CurOffset = interp ? (1.0 - it) * iflow : vec2(0.0);
+
+		float ca; // coverage of the current frame
 		if (u_SpriteFilter.x > 0.0 && cls > 0) {
 			float coverage;
 			color = vec4(spriteSample(u_SpriteFilter.x * CLASS_STRENGTH[cls], ckey, coverage), 1.0);
-			if (ckey && coverage < 0.5)
-				discard;
+			ca = ckey ? coverage : 1.0;
 		} else {
-			float red = texture(u_Texture, vec3(v_TexCoord, v_TexIds.x)).r;
-			if (ckey && red == 0.0)
-				discard;
+			float red;
+			if (interp) {
+				ivec2 dim = ivec2(1 << (v_TexIds.y & 15), 1 << ((v_TexIds.y >> 4) & 15));
+				ivec2 lo = (ivec2(floor(v_TexCoord * 512.0)) / max(dim.x, dim.y)) * max(dim.x, dim.y);
+				red = texelFetch(u_Texture, ivec3(clamp(ivec2(floor(v_TexCoord * 512.0 + g_CurOffset)), lo, lo + dim - 1), v_TexIds.x), 0).r;
+			} else
+				red = texture(u_Texture, vec3(v_TexCoord, v_TexIds.x)).r;
+			ca = (ckey && red == 0.0) ? 0.0 : 1.0;
 			color = u_Palette[int(red * 255.0 + 0.5)];
 		}
+
+		if (interp) {
+			// Blend in the previous frame (history slot past the atlas layers), carried forward by t * motion.
+			int slot = islot;
+			ivec2 lp = ivec2(floor(v_InterpP - it * iflow));
+			int idx = 0;
+			if (all(greaterThanEqual(lp, ivec2(0))) && all(lessThan(lp, ivec2(256))))
+				idx = int(texelFetch(u_Texture, ivec3(lp + ivec2((slot & 1) * 256, ((slot >> 1) & 1) * 256), INTERP_FIRST_LAYER + slot / 4), 0).r * 255.0 + 0.5);
+			float pa = (ckey && idx == 0) ? 0.0 : 1.0;
+			float t = it;
+			if (ca < 0.5 && pa * (1.0 - t) < 0.5)
+				discard; // the current frame always shows; the old one only lingers as it fades
+			vec3 pc = u_Palette[idx].rgb;
+			color.rgb = (pa > 0.5 && ca >= 0.5) ? mix(pc, color.rgb, t) : (ca >= 0.5 ? color.rgb : pc);
+		} else if (ca < 0.5)
+			discard;
 
 		FragColor = v_Color1 * color;
 		FragColorAlbedo = color;

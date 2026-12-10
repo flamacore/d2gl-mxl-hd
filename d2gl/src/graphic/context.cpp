@@ -225,7 +225,7 @@ Context::Context()
 	if (ISGLIDE3X()) {
 		TextureCreateInfo glide_texture_ci;
 		glide_texture_ci.size = { 512, 512 };
-		glide_texture_ci.layer_count = 512;
+		glide_texture_ci.layer_count = AnimInterp::FIRST_LAYER + AnimInterp::LAYERS; // atlas + animation history
 		glide_texture_ci.format = { GL_R8, GL_RED };
 		m_glide_texture = std::make_unique<Texture>(glide_texture_ci);
 
@@ -1109,6 +1109,15 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 	if (App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World)
 		m_vertices.ptr->tex_ids.y |= ((d2::currently_drawing_weather_particles ? 5 : App.game.draw_class) << 8) | ((m_current_blend_index & 3) << 11);
 	m_vertices.ptr->flags = m_vertex_params.flags;
+	m_vertices.ptr->interp = { 0, 0, 0, 0 };
+	if (auto& ai = AnimInterp::Instance(); ai.cur) {
+		const glm::vec2 raw = { vertex->x, vertex->y };
+		ai.vertex(raw, { (float)((uint32_t)vertex->s >> m_vertex_params.tex_shift), (float)((uint32_t)vertex->t >> m_vertex_params.tex_shift) });
+		if (ai.vp.active) {
+			const glm::vec2 lp = glm::round(raw - ai.vp.prev_origin);
+			m_vertices.ptr->interp = { (int16_t)ai.vp.slot1, (int16_t)(ai.vp.t * 10000.0f), (int16_t)glm::clamp(lp.x, -4096.0f, 4096.0f), (int16_t)glm::clamp(lp.y, -4096.0f, 4096.0f) };
+		}
+	}
 	if (App.game.wall_orientation) {
 		const glm::vec2 p = { vertex->x - (float)offset.x, vertex->y - (float)offset.y };
 		App.game.wall_box = { glm::min(glm::vec2(App.game.wall_box), p), glm::max(glm::vec2(App.game.wall_box.z, App.game.wall_box.w), p) };

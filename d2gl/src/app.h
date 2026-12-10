@@ -165,6 +165,10 @@ struct D2GLApp {
 	} shadows;
 
 	struct {
+		bool active = true; // blend unit animation frames into each other between game ticks
+	} anim_interp;
+
+	struct {
 		bool active = false;
 		Range<float> exposure = { 1.2f, 1.0f, 2.0f };
 		Range<float> gamma = { 1.0f, 0.5f, 1.2f };

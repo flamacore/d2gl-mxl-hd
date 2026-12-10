@@ -237,6 +237,34 @@ void uiDrawEnd()
 	App.context->onStageChange();
 }
 
+// Unit layers (body parts, gear) start animation interpolation tracking; the previous frame's pixels are
+// queued into their history slot of the glide texture array.
+static void interpBegin(CellContext* cell, glm::ivec2 pos)
+{
+	if (!ISGLIDE3X() || !App.anim_interp.active || !currently_drawing_unit || App.game.draw_stage != DrawStage::World || App.game.screen != GameScreen::InGame)
+		return;
+	auto& ai = AnimInterp::Instance();
+	ai.begin(currently_drawing_unit, getCellFile(cell), getCellNo(cell), pos, App.context->getFrameCount());
+	if (ai.pending_upload >= 0) {
+		const int s = ai.pending_upload;
+		App.context->getCommandBuffer()->textureUpdate(ai.upload_buf, (uint16_t)(AnimInterp::FIRST_LAYER + s / 4), { 256, 256 }, { (uint16_t)((s & 1) * 256), (uint16_t)(((s >> 1) & 1) * 256) });
+	}
+}
+
+static void interpEnd()
+{
+	auto& ai = AnimInterp::Instance();
+	if (!ai.cur)
+		return;
+	ai.end();
+	if (ai.pending_flow >= 0) {
+		const int s = ai.pending_flow;
+		App.context->getCommandBuffer()->textureUpdate(ai.flow_out.data(), (uint16_t)(AnimInterp::FLOW_LAYER + s / 128), { AnimInterp::GRID * 2, AnimInterp::GRID },
+			{ (uint16_t)((s % 8) * 64), (uint16_t)(((s / 8) % 16) * 32) });
+		ai.pending_flow = -1;
+	}
+}
+
 void __stdcall drawImageHooked(CellContext* cell, int x, int y, uint32_t gamma, int draw_mode, uint8_t* palette)
 {
 	if (App.hd_cursor && App.game.draw_stage >= DrawStage::Cursor)
@@ -251,7 +279,9 @@ void __stdcall drawImageHooked(CellContext* cell, int x, int y, uint32_t gamma, 
 		const auto pos = modules::MotionPrediction::Instance().drawImage(x, y, D2DrawFn::Image, gamma, draw_mode);
 		App.game.draw_anchor = pos;
 		App.game.anchor_valid = true;
+		interpBegin(cell, pos);
 		drawImage(cell, pos.x, pos.y, gamma, draw_mode, palette);
+		interpEnd();
 		App.game.anchor_valid = false;
 	}
 
@@ -275,7 +305,9 @@ void __stdcall drawShiftedImageHooked(CellContext* cell, int x, int y, uint32_t 
 		auto pos = modules::MotionPrediction::Instance().drawImage(x, y, D2DrawFn::ShiftedImage);
 		App.game.draw_anchor = pos;
 		App.game.anchor_valid = true;
+		interpBegin(cell, pos);
 		drawShiftedImage(cell, pos.x, pos.y, gamma, draw_mode, global_palette_shift);
+		interpEnd();
 		App.game.anchor_valid = false;
 	}
 }

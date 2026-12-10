@@ -21,6 +21,7 @@
 #include "types.h"
 #include "vertex.h"
 #include "point_lights.h"
+#include "modules/anim_interp.h"
 
 #include "command_buffer.h"
 #include "frame_buffer.h"

@@ -200,6 +200,8 @@ void Wrapper::grTexSource(GrChipID_t tmu, FxU32 start_address, GrTexInfo* info)
 	const auto frame_index = ctx->getFrameIndex();
 	const auto frame_count = ctx->getFrameCount();
 	const auto sub_tex_info = m_texture_manager->getSubTextureInfo(start_address, size, width, height, frame_count);
+	if (AnimInterp::Instance().cur && g_glide_texture.hash.count(start_address))
+		AnimInterp::Instance().texture(g_glide_texture.memory + start_address, width, height);
 	if (sub_tex_info) {
 		uint16_t lw = 0, lh = 0;
 		while ((1u << lw) < width) lw++;
@@ -237,6 +239,7 @@ void Wrapper::grTexDownloadTable(void* data)
 		palette[i].r = (float)((pal[i] >> 16) & 0xFF) / 255;
 		palette[i].g = (float)((pal[i] >> 8) & 0xFF) / 255;
 		palette[i].b = (float)((pal[i]) & 0xFF) / 255;
+		AnimInterp::Instance().lum[i] = (uint8_t)(0.3f * ((pal[i] >> 16) & 0xFF) + 0.59f * ((pal[i] >> 8) & 0xFF) + 0.11f * (pal[i] & 0xFF));
 	}
 	ctx->getCommandBuffer()->colorUpdate(UBOType::Palette, &palette[0]);
 	old_hash = hash;

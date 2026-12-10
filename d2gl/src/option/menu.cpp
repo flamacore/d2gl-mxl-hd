@@ -366,6 +366,8 @@ void Menu::draw()
 					ImGui::EndDisabled();
 				ImGui::EndDisabled();
 			ImGui::EndDisabled();
+			drawCheckbox_m("Animation Smoothing", App.anim_interp.active, "Blend unit animation frames into each other between game ticks.", anim_interp)
+				saveBool("Graphic", "anim_interp", App.anim_interp.active);
 			drawSeparator();
 			drawCheckbox_m("FXAA", App.fxaa.active, "Fast approximate anti-aliasing.", fxaa)
 				saveBool("Graphic", "fxaa", App.fxaa.active);

@@ -216,7 +216,9 @@ void saveIni()
 		"shadows_reach=%.2f\n"
 		"shadows_hide_d2=%s\n"
 		"; contact: 0-1, soft round shadow under each character's feet.\n"
-		"shadows_contact=%.2f\n\n"
+		"shadows_contact=%.2f\n"
+		"; Blend unit animation frames into each other between game ticks (glide only).\n"
+		"anim_interp=%s\n\n"
 		"; Fast approximate anti-aliasing (preset: 0-2).\n"
 		"fxaa=%s\n"
 		"fxaa_preset=%d\n\n"
@@ -254,6 +256,7 @@ void saveIni()
 		App.shadows.reach.value,
 		boolString(App.shadows.hide_d2),
 		App.shadows.contact.value,
+		boolString(App.anim_interp.active),
 		boolString(App.fxaa.active),
 		App.fxaa.presets.selected,
 		boolString(App.bloom.active),
@@ -405,6 +408,7 @@ void loadIni()
 		App.shadows.reach.value = getFloat("Graphic", "shadows_reach", App.shadows.reach);
 		App.shadows.hide_d2 = getBool("Graphic", "shadows_hide_d2", App.shadows.hide_d2);
 		App.shadows.contact.value = getFloat("Graphic", "shadows_contact", App.shadows.contact);
+		App.anim_interp.active = getBool("Graphic", "anim_interp", App.anim_interp.active);
 
 		App.bloom.active = getBool("Graphic", "bloom", App.bloom.active);
 		App.bloom.exposure.value = getFloat("Graphic", "bloom_exposure", App.bloom.exposure);

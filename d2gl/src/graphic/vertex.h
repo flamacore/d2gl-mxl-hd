@@ -27,6 +27,7 @@ struct Vertex {
 	uint32_t color2;
 	glm::vec<2, uint16_t> tex_ids;
 	glm::vec<4, uint8_t> flags;
+	glm::vec<4, int16_t> interp; // animation interpolation: history slot + 1 (0 off), t * 10000, previous-frame texel xy
 
 	static void enableAttribArray()
 	{
@@ -36,13 +37,14 @@ struct Vertex {
 
 	static void bindingDescription()
 	{
-		glDisableVertexAttribArray(6);
+		glEnableVertexAttribArray(6);
 		glVertexAttribPointer(0, 2, GL_HALF_FLOAT, GL_FALSE, sizeof(Vertex), (const void*)offsetof(Vertex, position));
 		glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), (const void*)offsetof(Vertex, tex_coord));
 		glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vertex), (const void*)offsetof(Vertex, color1));
 		glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vertex), (const void*)offsetof(Vertex, color2));
 		glVertexAttribIPointer(4, 2, GL_UNSIGNED_SHORT, sizeof(Vertex), (const void*)offsetof(Vertex, tex_ids));
 		glVertexAttribIPointer(5, 4, GL_UNSIGNED_BYTE, sizeof(Vertex), (const void*)offsetof(Vertex, flags));
+		glVertexAttribPointer(6, 4, GL_SHORT, GL_FALSE, sizeof(Vertex), (const void*)offsetof(Vertex, interp));
 	}
 };
 
