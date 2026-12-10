@@ -325,8 +325,10 @@ void main()
 			emit = smoothstep(0.72, 0.92, mx) * smoothstep(0.45, 0.7, sat) * FragColor.a;
 		}
 	}
-	// alpha: does this surface receive point-light shadows (floors) or not (standing sprites, walls, glowing effects)
-	FragColorEmit = vec4(FragColor.rgb * emit, (cls_e == 1 || cls_e == 3 || blend == 2) ? 0.0 : 1.0);
+	// alpha: 1 floors (receive point-light shadows, relief), 0.5 walls (relief only), 0 sprites and glowing effects.
+	// Faint additive pixels (big soft aura glows) leave the floor under them a floor, or their whole box shows.
+	bool glow = blend == 2 && max(FragColor.r, max(FragColor.g, FragColor.b)) > 0.15;
+	FragColorEmit = vec4(FragColor.rgb * emit, (cls_e == 1 || glow) ? 0.0 : (cls_e == 3 ? 0.5 : 1.0));
 
 	FragColorMap = vec4(0.0);
 	if (v_Flags.w > 0u && v_Flags.w < 10u)

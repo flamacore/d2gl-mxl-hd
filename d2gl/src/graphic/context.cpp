@@ -638,7 +638,7 @@ void Context::renderThread(void* context)
 					if (blob_count)
 						ctx->m_lighting_pipeline->setUniformVec4fv("u_Blobs", blobs, blob_count);
 					ctx->m_lighting_pipeline->setUniformVec4f("u_GameSize", { gs, 0.0f, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_ShadowParams", { (float)shadowed, App.shadows.strength.value, App.shadows.reach.value, 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_ShadowParams", { (float)shadowed, App.shadows.strength.value, App.shadows.reach.value, App.lighting.relief.value });
 					ctx->m_lighting_pipeline->setUniform1i("u_LightCount", pl.count);
 					if (pl.count) {
 						ctx->m_lighting_pipeline->setUniformVec4fv("u_LightPos", pl.u_pos, pl.count);

@@ -340,6 +340,9 @@ void Menu::draw()
 					drawSlider_m(float, "", App.lighting.effects, "%.2f", "", lighting_effects)
 						saveFloat("Graphic", "lighting_effects", App.lighting.effects.value);
 					drawDescription("Brightness of spells and glowing effects.", m_colors[Color::Gray], 12);
+					drawSlider_m(float, "", App.lighting.relief, "%.2f", "", lighting_relief)
+						saveFloat("Graphic", "lighting_relief", App.lighting.relief.value);
+					drawDescription("Surface relief: bumps on floors and walls catch the light.", m_colors[Color::Gray], 12);
 					drawCheckbox_m("Light Shadows", App.shadows.active, "Characters and objects cast soft shadows from nearby lights.", shadows)
 						saveBool("Graphic", "shadows", App.shadows.active);
 					ImGui::BeginDisabled(!App.shadows.active);

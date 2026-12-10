@@ -206,6 +206,8 @@ void saveIni()
 		"lighting_smoothing=%.3f\n"
 		"; effects: 0.1-1, brightness of spells and other glowing effects (sprite and the light they cast).\n"
 		"lighting_effects=%.2f\n"
+		"; relief: 0-3, bumps on floors and walls under point lights (normals derived from tile brightness).\n"
+		"lighting_relief=%.2f\n"
 		"; Shadows from the strongest lights. softness: light size in game px, height: light height in game px.\n"
 		"shadows=%s\n"
 		"shadows_strength=%.3f\n"
@@ -248,6 +250,7 @@ void saveIni()
 		App.lighting.darkness.value,
 		App.lighting.smoothing.value,
 		App.lighting.effects.value,
+		App.lighting.relief.value,
 		boolString(App.shadows.active),
 		App.shadows.strength.value,
 		App.shadows.softness.value,
@@ -400,6 +403,7 @@ void loadIni()
 		App.lighting.darkness.value = getFloat("Graphic", "lighting_darkness", App.lighting.darkness);
 		App.lighting.smoothing.value = getFloat("Graphic", "lighting_smoothing", App.lighting.smoothing);
 		App.lighting.effects.value = getFloat("Graphic", "lighting_effects", App.lighting.effects);
+		App.lighting.relief.value = getFloat("Graphic", "lighting_relief", App.lighting.relief);
 		App.shadows.active = getBool("Graphic", "shadows", App.shadows.active);
 		App.shadows.strength.value = getFloat("Graphic", "shadows_strength", App.shadows.strength);
 		App.shadows.softness.value = getFloat("Graphic", "shadows_softness", App.shadows.softness);

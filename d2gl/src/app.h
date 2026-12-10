@@ -150,6 +150,7 @@ struct D2GLApp {
 		Range<float> radius = { 0.0f, -2.0f, 2.0f };
 		Range<float> darkness = { 0.4f, 0.0f, 2.0f };
 		Range<float> effects = { 0.5f, 0.1f, 1.0f }; // brightness of additive effects (spells)
+		Range<float> relief = { 1.0f, 0.0f, 3.0f };  // floor and wall bumps under point lights (normals from brightness)
 		Range<float> smoothing = { 0.85f, 0.0f, 0.97f };
 	} lighting;
 
