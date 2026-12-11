@@ -93,7 +93,6 @@ struct D2GLApp {
 		bool anchor_valid = false; // draw_anchor holds the foot point of the sprite being drawn
 		int wall_orientation = 0; // DT1 orientation of the wall tile being drawn (0: none)
 		int roof_height = 0;      // DT1 roof height of the roof tile being drawn (game px)
-		int screen_panels = 0;    // open side panels, as D2 passes them to tile drawing: 1 right, 2 left, 3 both
 		glm::vec2 cursor_shift = { 0.0f, 0.0f }; // perspective: real pointer minus the mouse position the game sees
 		glm::vec4 wall_box = { 1e9f, 1e9f, -1e9f, -1e9f }; // drawn bbox of that tile (game px)
 		glm::ivec2 draw_anchor = { 0, 0 };

@@ -316,7 +316,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 			App.game.cursor_shift = { 0.0f, 0.0f };
 			if (const PerspCam cam = perspCamera(glm::vec2(App.game.size)); cam.p.x > 0.0f && !d2::isEscMenuOpen()) {
 				const glm::vec2 gs = glm::vec2(App.game.size);
-				const bool panel = ((App.game.screen_panels & 1) && x >= gs.x * 0.5f) || ((App.game.screen_panels & 2) && x < gs.x * 0.5f);
+				const uint32_t panels = *d2::screen_shift; // live: tile drawing stops (and can't report it) once both panels cover the world
+				const bool panel = ((panels & SCREENPANEL_RIGHT) && x >= gs.x * 0.5f) || ((panels & SCREENPANEL_LEFT) && x < gs.x * 0.5f);
 				if (y < gs.y - 64.0f && !panel) {
 					const glm::vec2 o = perspScreenToGround({ (float)x, (float)y }, cam);
 					App.game.cursor_shift = { (float)x - o.x, (float)y - o.y };
