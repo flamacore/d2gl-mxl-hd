@@ -50,10 +50,7 @@ The shots are from the Pandemonium Fortress and the Rogue Encampment at 2560×14
 | **Light shadows**<br><sub>Soft shadows from nearby lights, traced for the strongest lights in 3D mode.</sub> | <img src="docs/media/shadows-off.webp" width="360"> | <img src="docs/media/shadows-on.webp" width="360"> |
 | **Perspective camera**<br><sub>Strength, tilt and zoom.</sub> | <img src="docs/media/persp-off.webp" width="360"> | <img src="docs/media/persp-on.webp" width="360"> |
 | **Parallax depth (POM)**<br><sub>Floor bumps get depth that shifts with the camera.</sub> | <img src="docs/media/pom-off.webp" width="360"> | <img src="docs/media/pom-on.webp" width="360"> |
-| **Depth of field**<br><sub>Blur and focus range.</sub> | <img src="docs/media/dof-off.webp" width="360"> | <img src="docs/media/dof-on.webp" width="360"> |
-| **Ground mist**<br><sub>Thickness, layer height and how far in it reaches.</sub> | <img src="docs/media/mist-off.webp" width="360"> | <img src="docs/media/mist-on.webp" width="360"> |
 | **Surface relief**<br><sub>Floors, and walls and characters, on separate sliders.</sub> | <img src="docs/media/relief-off.webp" width="360"> | <img src="docs/media/relief-on.webp" width="360"> |
-| **Ambient occlusion**<br><sub>Contact shading at wall bases, darkness in cracks and mortar.</sub> | <img src="docs/media/ao-off.webp" width="360"> | <img src="docs/media/ao-on.webp" width="360"> |
 | **Bounced light**<br><sub>Lit surfaces light their surroundings in their own colour.</sub> | <img src="docs/media/gi-off.webp" width="360"> | <img src="docs/media/gi-on.webp" width="360"> |
 | **Sprite filter**<br><sub>Edge-aware smoothing: straight edges stay straight, grit is averaged away.</sub> | <img src="docs/media/filter-off.webp" width="360"> | <img src="docs/media/filter-on.webp" width="360"> |
 | **Temporal anti-aliasing**<br><sub>Finer edges, no shimmer while scrolling.</sub> | <img src="docs/media/taa-off.webp" width="360"> | <img src="docs/media/taa-on.webp" width="360"> |
