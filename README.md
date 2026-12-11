@@ -1,87 +1,165 @@
-# Diablo 2 LoD Glide/DDraw to OpenGL Wrapper (D2GL) - Median XL fork
-[![Github All Releases](https://img.shields.io/github/downloads/azadix/d2gl-mxl-1.0/total.svg)](https://github.com/azadix/d2gl-mxl-1.0/releases) [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://github.com/azadix/d2gl-mxl-1.0/blob/master/LICENSE.md)
+# D2GL HD-2D for Median XL
 
-This repository is based on [d2gl-mxl-1.0](https://github.com/GavinK88/d2gl-mxl-1.0), the **Median XL** take on D2GL. It continues that work (HD text, motion prediction and UI/text alignment fixes) on top of the original [D2GL](https://github.com/bayaraa/d2gl) by Bayaraa.
+**A modern renderer for _Median XL Sigma_: dynamic lights and soft shadows, a real perspective camera, parallax depth, ground mist, tilt-shift depth of field and temporal anti-aliasing, on top of the D2GL OpenGL wrapper.**
 
-D2GL is a Diablo 2 LoD Glide/DDraw to OpenGL wrapper that translates glide/ddraw calls to OpenGL calls. This makes D2 run better on modern hardware/OS and easier to switch between fullscreen and windowed modes, and resolves certain window and cursor-related issues. Additionally, it includes several libretro shaders for upscaling to higher resolutions, and allows for in-game text to be displayed in high-definition, D2DX's motion prediction, other QOL features.
+<p align="center">
+  <img src="docs/media/hero.webp" alt="The Pandemonium Fortress with dynamic lighting, shadows, relief and the perspective camera" width="820">
+</p>
 
-### 🚩 Bug/Crash Report (***Important!***)
+<p align="center">
+  <b><a href="https://github.com/flamacore/d2gl-mxl-hd/releases/latest">⬇ Download the latest release</a></b>
+</p>
 
-Please don't just say it crashes. I can't do anything without additional information!  
-If you want to report a bug or crash please include details about your system (OS, hardware) and what you were doing when it happened.  
-Also run game.exe with `-3dfx -log` it will create `d2gl.log` and attach this along with diablo2's log file like this `D2230410.txt`. It helps investigation.
+Median XL still runs on Diablo II 1.13c's engine: its pre-rendered sprites, its isometric layout, its game logic. This fork of
+[D2GL](https://github.com/bayaraa/d2gl) catches what the game draws and gives it a second life in the spirit of HD-2D games: every
+glowing spell, torch and aura becomes a real light, characters cast shadows, the world sits under a perspective camera instead of a
+flat projection, and the old sprites get depth, relief and smoother edges. Everything is tunable live in game, and one switch turns it
+all off for a quick before/after.
 
-## Features
+- 💡 **Dynamic lighting:** spells, fire, auras and glowing items light the scene around them, with up to 48 lights at once.
+- 🌑 **Soft shadows:** characters, monsters, objects and walls cast shadows from nearby lights, traced in a fake 3D scene.
+- 🎥 **Perspective camera:** near things larger, far things smaller, walls and trees lean, and the world parallaxes as you move. Tilt
+  and zoom are adjustable, and mouse picking follows the camera.
+- 🪨 **Surface relief and parallax depth (POM):** floor stones, wall masonry and characters catch the light, and floor bumps shift
+  with the camera.
+- 🌫️ **Ground mist:** a ray-marched, drifting cloud layer at the far edges that characters and spells stick out of.
+- 📷 **Tilt-shift depth of field:** the area around your character stays sharp, the far and near edges blur.
+- ✨ **Ambient occlusion, bounced light and wet floors:** contact shading under walls and props, light that picks up the colour of
+  what it hits, and rain-soaked ground that reflects lights.
+- 🧼 **Cleaner image:** an edge-aware sprite filter that removes grit without blurring, temporal anti-aliasing against shimmer, and
+  animation smoothing between game ticks.
+- 🎚️ **Live settings (Ctrl+O → HD-2D tab):** every effect has its own switch and sliders, plus a master switch.
 
-- In-Game Option Menu(`Ctrl+O`) to change settings on fly.
-- Upscale to higher resolution using RetroArch's slang shaders.
-- Switch some parts in game to high-definition (all text, cursor etc.).
-- Unlocked FPS (menu screen 45fps / ingame unlocked).
-- Modified version of "D2DX's Unit/Weather Motion Predictor" feature (better with v-sync on).
-- Few graphic post processing effects (Lut, sharpen, FXAA etc.).
-- Fast switching windowed to fullscreen with `Alt+Enter` key.
+### Before & after
+
+<p align="center">
+  <img src="docs/media/before-after.gif" width="820" alt="The same frame with the HD-2D effects off and on">
+  <br><sub>Same frame, the HD-2D master switch off and on.</sub>
+</p>
+
+---
+
+## Effects one by one
+
+Every effect can be switched on its own. Each pair below is the same moment with one effect off and on and everything else unchanged.
+The shots are from the Pandemonium Fortress and the Rogue Encampment at 2560×1440; the subtler effects are shown as close-up crops.
+
+| Effect | Off | On |
+|---|:---:|:---:|
+| **Dynamic lighting**<br><sub>Glowing effects light the scene. Darkness and spell brightness are separate sliders.</sub> | <img src="docs/media/lighting-off.webp" width="360"> | <img src="docs/media/lighting-on.webp" width="360"> |
+| **Light shadows**<br><sub>Soft shadows from nearby lights, traced for the strongest lights in 3D mode.</sub> | <img src="docs/media/shadows-off.webp" width="360"> | <img src="docs/media/shadows-on.webp" width="360"> |
+| **Perspective camera**<br><sub>Strength, tilt and zoom.</sub> | <img src="docs/media/persp-off.webp" width="360"> | <img src="docs/media/persp-on.webp" width="360"> |
+| **Parallax depth (POM)**<br><sub>Floor bumps get depth that shifts with the camera.</sub> | <img src="docs/media/pom-off.webp" width="360"> | <img src="docs/media/pom-on.webp" width="360"> |
+| **Depth of field**<br><sub>Blur and focus range.</sub> | <img src="docs/media/dof-off.webp" width="360"> | <img src="docs/media/dof-on.webp" width="360"> |
+| **Ground mist**<br><sub>Thickness, layer height and how far in it reaches.</sub> | <img src="docs/media/mist-off.webp" width="360"> | <img src="docs/media/mist-on.webp" width="360"> |
+| **Surface relief**<br><sub>Floors, and walls and characters, on separate sliders.</sub> | <img src="docs/media/relief-off.webp" width="360"> | <img src="docs/media/relief-on.webp" width="360"> |
+| **Ambient occlusion**<br><sub>Contact shading at wall bases, darkness in cracks and mortar.</sub> | <img src="docs/media/ao-off.webp" width="360"> | <img src="docs/media/ao-on.webp" width="360"> |
+| **Bounced light**<br><sub>Lit surfaces light their surroundings in their own colour.</sub> | <img src="docs/media/gi-off.webp" width="360"> | <img src="docs/media/gi-on.webp" width="360"> |
+| **Sprite filter**<br><sub>Edge-aware smoothing: straight edges stay straight, grit is averaged away.</sub> | <img src="docs/media/filter-off.webp" width="360"> | <img src="docs/media/filter-on.webp" width="360"> |
+| **Temporal anti-aliasing**<br><sub>Finer edges, no shimmer while scrolling.</sub> | <img src="docs/media/taa-off.webp" width="360"> | <img src="docs/media/taa-on.webp" width="360"> |
+
+<p align="center">
+  <img src="docs/media/settings-tab.webp" width="620" alt="The HD-2D settings tab">
+  <br><sub>The HD-2D tab (Ctrl+O).</sub>
+</p>
+
+---
 
 ## Requirements
 
-- Median XL (Sigma) installation.
-- Windows 7/8/10/11, Linux with Wine (Proton, Lutris etc), MacOS with Wine (Crossover).
-- GPU with minimum OpenGL 3.3 support.
+| | |
+|---|---|
+| **Game** | Median XL Sigma, installed through the official MXL launcher. |
+| **Renderer** | Glide (the effects are Glide only; DDraw keeps plain D2GL). |
+| **GPU** | OpenGL 4.1 or newer. The effects are much heavier than plain D2GL: a recent dedicated GPU is recommended. Developed on an RTX 4080 SUPER. |
+| **OS** | Windows 10 or 11. Linux/macOS through Wine are untested with these effects. |
 
 ## Installation
 
-### Installation on the new MXL Launcher
-- Open the launcher and click the settings icon (gear icon, next to the big red button)
-- Hover over the warning symbol next to "Unofficial Graphics Drivers", read and acknowledge this notice.
-- Check/Enable Glide3x.dll if you wish to use Glide as your rendering backend or Ddraw.dll for DDraw
-- Close the launcher
-- Download from [Releases](https://github.com/azadix/d2gl-mxl-1.0/releases)
-- Extract the files from the Release.zip into the folder MXL is using (this is C:\Games\median-xl by default if you did not specify during installation)
-- Open the launcher and launch your game if everything is up to date.
+1. **Enable D2GL in the launcher.** Open the MXL launcher, click the gear icon next to the big red button, read and acknowledge the
+   notice next to **Unofficial Graphics Drivers**, tick **Glide3x.dll**, and close the launcher.
+2. **Download** the zip from the [latest release](https://github.com/flamacore/d2gl-mxl-hd/releases/latest).
+3. **Replace `glide3x.dll`.** In your Median XL folder (`C:\Games\median-xl` unless you chose another), rename the existing
+   `glide3x.dll` to `glide3x.dll.original`, then copy the new `glide3x.dll` in.
+4. **Play.** Start the game from the launcher as usual. Press **Ctrl+O** in game and open the **HD-2D** tab.
 
-## Configuration
+Your existing `d2gl.ini` settings are kept; new options start at their defaults and are saved there when you change them.
 
-- Everything except the `[Other]` section can be changed from the in-game option menu (`Ctrl+O`).
-- Settings are stored in `d2gl.ini` next to the wrapper DLL and are written back by the menu.
-- MXL relevant options are under the Features tab: HD Text, Motion Prediction, Mini Map and Show FPS. Motion Prediction smooths camera and unit movement; HD Text replaces the game fonts with high-definition ones.
+**Uninstall:** delete `glide3x.dll` and rename `glide3x.dll.original` back.
 
-## Compatibility
+> **Note:** the MXL launcher may restore its own `glide3x.dll` when it updates the game. If the HD-2D tab is missing, copy the file
+> in again.
 
-- Built for and tested with Median XL (Sigma).
+## Settings
 
-## Known Issues
+Everything is on the **HD-2D** tab of the in-game menu (**Ctrl+O**). The **HD-2D Effects** checkbox at the top is a master switch:
+it parks every effect without losing your settings, for a quick comparison.
 
-- **HD Text and panels:** with HD Text enabled, text that is drawn underneath a panel (character sheet, inventory) can show through it. The game draws those labels in the same pass after the panel, and HD Text is composited in a separate layer on top of the frame, so the panel cannot cover it. This affects labels such as ground item names and Median XL's training panel lines; disabling HD Text restores the normal order.
+| Section | What you can change |
+|---|---|
+| Perspective Camera | on/off, strength (camera distance), tilt, zoom |
+| Parallax Depth | on/off, bump depth |
+| Depth of Field | on/off, blur, focus range |
+| Sprite Filter | on/off, strength, edge threshold, steering kernel or xBR |
+| Temporal Anti-Aliasing | on/off, weight of each new frame |
+| Animation Smoothing | on/off |
+| Dynamic Lighting | intensity, reach, darkness, flicker calming, spell brightness |
+| Surface Relief | floors; walls and characters |
+| Light Shadows | strength, softness, length, reach, number of shadowed lights, sprite thickness, contact shadows, hide D2's own shadows |
+| Ambient Occlusion | strength, blur, contact darkness and length, cavity darkness and radius |
+| Bounced Light | strength, reach |
+| Wet Floors | darkening, reflection strength and length (while it rains) |
+| Ground Mist | thickness, layer height, start distance |
+| 3D Depth | 3D point lights, depth darkening, a debug view of the depth |
 
-## Authors and history
+Some effects lean on others: **Parallax Depth** needs the perspective camera and dynamic lighting, **Depth of Field** needs TAA, and
+**3D Depth** makes Light Shadows trace every shadowed light.
 
-- **Original D2GL** - Bayaraa ([bayaraa/d2gl](https://github.com/bayaraa/d2gl)). The wrapper, its renderer and most of the code in this repository are his work; every source file keeps his copyright header.
-- **Median XL fork** - GavinK88 ([GavinK88/d2gl-mxl-1.0](https://github.com/GavinK88/d2gl-mxl-1.0)); this repository is derived from it.
-- **Pre-1.0 MXL D2GL changes** - Pooquer.
+**Performance tips:** the heaviest parts are traced shadows (lower "shadowed lights"), ground mist and parallax depth. Turn those
+down first if your frame rate drops.
 
-This repository is a modified version of that work: it carries the Median XL specific fixes described above. The modification history is in the git log.
+## Known limitations
 
-## Credits
+- **Glide only.** DDraw mode runs plain D2GL.
+- **Perspective camera:** the game still thinks in its flat layout. Mouse picking is mapped through the camera, but ground item
+  labels stay at their flat positions. Below zoom 1.0 the top corners can show a little past the area the game draws, where trees and
+  monsters may be missing.
+- **Fake 3D:** depth, relief and parallax are reconstructed from 2D sprites and their brightness, so they're convincing rather than
+  exact. Some sprites can light or shadow oddly.
+- **Exiting the game** can show an "UNHANDLED EXCEPTION: ACCESS_VIOLATION" box. This happens with plain Median XL too; press Enter
+  to close it.
 
-Diablo II modding community (The Phrozen Keep) and **Everyone** who makes d2 mod and their source codes available.
+## 🚩 Bug and crash reports
 
-- SGD2FreeRes D2 Custom Resolution (Mir Drualga).
-- D2DX's Unit/Weather Motion Predictor (Bolrog).
-- Libretro's slang shaders (RetroArch).
-- The OpenGL Extension Wrangler Library (Brian Paul).
-- OpenGL Mathematics (GLM) (G-Truc Creation).
-- FXAA implementation by Timothy Lottes (NVIDIA).
-- Dear ImGui (Omar Cornut).
-- stb_image, stb_image_write (Sean Barrett).
-- MurmurHash3 (Austin Appleby).
-- MSDF Atlas Generator (Chlumsky).
-- Shader Minifier (laurentlb).
-- SPIRV-Cross, glslang (KhronosGroup).
-- Detours (Microsoft).
-- MXL pre-1.0 D2GL changes (Pooquer)
+Please don't just say it crashes: without details nothing can be done. Open a [GitHub issue](https://github.com/flamacore/d2gl-mxl-hd/issues)
+with your OS and GPU, what you were doing, and which HD-2D settings were on. Start the game with `-3dfx -log` and attach
+`d2gl.log` plus the Diablo II log from the `logs` folder (for example `D2Debug-261210.txt`).
 
-## Some Screenshots
+## How it works
 
-![Screenshot010](https://user-images.githubusercontent.com/2043880/220664490-2a9b34d8-ca7c-4e52-a57d-d43c508f5813.png)
-![Screenshot012](https://user-images.githubusercontent.com/2043880/220668775-3351be3b-27fa-4800-883f-09e5eb935c47.png)
-![Screenshot013](https://user-images.githubusercontent.com/2043880/220666692-967a8c13-f480-4ac6-af1e-b45fda3bdee3.png)
-![Screenshot002](https://user-images.githubusercontent.com/2043880/220667272-a83aa2cd-d038-41ea-a878-a6e148b8f9f6.png)
+D2GL replaces the game's Glide driver with OpenGL. This fork tags every sprite the game draws (floor, wall, roof, character, shadow,
+glow) and remembers where it stands on the ground. A lighting pass then rebuilds a rough 3D position for each pixel from those
+ground lines, finds the lights from glowing sprites, and shades, shadows and fogs the frame. The perspective camera moves each world
+vertex to where a camera would see it, and every later pass maps pixels back to the game's flat layout. TAA and depth of field run on
+the finished world image before the HUD is drawn.
+
+To build it yourself: Visual Studio 2022, open `d2gl.sln`, build **Release | Win32**. After editing shaders, run
+`python tools/glsl2h.py glide lighting taa` to regenerate the embedded headers.
+
+## Credits & legal
+
+- HD-2D renderer by [flamacore](https://github.com/flamacore).
+- **D2GL** by **Bayaraa** ([bayaraa/d2gl](https://github.com/bayaraa/d2gl)): the wrapper this is built on. Every source file keeps
+  the original copyright header.
+- **Median XL fork** by **GavinK88** ([GavinK88/d2gl-mxl-1.0](https://github.com/GavinK88/d2gl-mxl-1.0)) and
+  **azadix** ([azadix/d2gl-mxl-1.0](https://github.com/azadix/d2gl-mxl-1.0)), with pre-1.0 MXL changes by **Pooquer**: HD text,
+  motion prediction and the Median XL fixes this fork starts from.
+- **SGD2FreeRes** (Mir Drualga), **D2DX** motion prediction (Bolrog), libretro slang shaders (RetroArch), GLEW, GLM, FXAA (Timothy
+  Lottes), Dear ImGui (Omar Cornut), stb (Sean Barrett), MurmurHash3 (Austin Appleby), MSDF Atlas Generator (Chlumsky), Shader
+  Minifier (laurentlb), SPIRV-Cross and glslang (Khronos), Detours (Microsoft).
+- The Diablo II modding community (The Phrozen Keep) and everyone who shares their mods and source code.
+
+This project is not affiliated with or endorsed by Blizzard Entertainment or the Median XL team. _Diablo II_ is a trademark of
+Blizzard Entertainment. You need your own copy of the game; no game files are distributed here.
+
+Licensed under the [GNU GPL v3](LICENSE.md), like D2GL. Third-party licences are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
