@@ -93,10 +93,10 @@ void CommandBuffer::colorUpdate(UBOType type, const void* data)
 }
 
 // Refused (false) when this frame's upload space is full: a busy screen can queue hundreds of 64 KB layers.
-bool CommandBuffer::textureUpdate(uint8_t* data, uint16_t tex_num, glm::vec<2, uint16_t> size, glm::vec<2, uint16_t> offset)
+bool CommandBuffer::textureUpdate(uint8_t* data, uint16_t tex_num, glm::vec<2, uint16_t> size, glm::vec<2, uint16_t> offset, uint32_t reserve)
 {
 	const uint32_t data_size = size.x * size.y;
-	if (m_tex_update_queue.count >= m_tex_update_queue.tex_data.size() || m_tex_update_queue.data_offset + data_size > PIXEL_BUFFER_SIZE)
+	if (m_tex_update_queue.count >= m_tex_update_queue.tex_data.size() || m_tex_update_queue.data_offset + data_size + reserve > PIXEL_BUFFER_SIZE)
 		return false;
 	memcpy((void*)((uint32_t)m_tex_buffer + m_tex_update_queue.data_offset), data, data_size);
 

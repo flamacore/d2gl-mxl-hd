@@ -104,7 +104,8 @@ const SubTextureInfo* TextureManager::getSubTextureInfo(uint32_t address, uint16
 		const SubTextureInfo* texture_info = &data.sub_texure_info[id];
 		const auto command_buffer = App.context->getCommandBuffer();
 
-		command_buffer->textureUpdate(g_glide_texture.memory + address, texture_info->tex_num, { width, height }, texture_info->offset);
+		if (!command_buffer->textureUpdate(g_glide_texture.memory + address, texture_info->tex_num, { width, height }, texture_info->offset))
+			return nullptr; // queue full: not cached, so it uploads next frame instead of showing stale pixels
 
 		cache.items.insert({ hash, id });
 		data.available.erase(id);

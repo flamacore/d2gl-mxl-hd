@@ -267,6 +267,9 @@ static glm::vec2 unitMotion(glm::ivec2 pos)
 	return (d.x == 0.0f && d.y == 0.0f) ? glm::vec2(1.0f / 16.0f, 0.0f) : d;
 }
 
+// Smoothing uploads leave this much of the per-frame upload buffer to the game's own textures (UI drawn last).
+static constexpr uint32_t ANIM_UPLOAD_RESERVE = 4 * 1024 * 1024;
+
 // Unit layers (body parts, gear) start animation interpolation tracking; the previous frame's pixels are
 // queued into their history slot of the glide texture array.
 static void interpBegin(CellContext* cell, glm::ivec2 pos)
@@ -277,7 +280,7 @@ static void interpBegin(CellContext* cell, glm::ivec2 pos)
 	ai.begin(currently_drawing_unit, getCellFile(cell), getCellNo(cell), pos, App.context->getFrameCount());
 	if (ai.pending_upload >= 0) {
 		const int s = ai.pending_upload;
-		if (!App.context->getCommandBuffer()->textureUpdate(ai.upload_buf, (uint16_t)(AnimInterp::FIRST_LAYER + s / 4), { 256, 256 }, { (uint16_t)((s & 1) * 256), (uint16_t)(((s >> 1) & 1) * 256) })) {
+		if (!App.context->getCommandBuffer()->textureUpdate(ai.upload_buf, (uint16_t)(AnimInterp::FIRST_LAYER + s / 4), { 256, 256 }, { (uint16_t)((s & 1) * 256), (uint16_t)(((s >> 1) & 1) * 256) }, ANIM_UPLOAD_RESERVE)) {
 			ai.slot_owner[s] = 0; // no room this frame: this layer isn't smoothed until its next frame change
 			ai.cur->slot = -1;
 			ai.vp.active = false;
@@ -288,14 +291,15 @@ static void interpBegin(CellContext* cell, glm::ivec2 pos)
 static void interpEnd()
 {
 	auto& ai = AnimInterp::Instance();
-	if (!ai.cur)
+	AnimInterp::Layer* layer = ai.cur; // end() clears cur
+	if (!layer)
 		return;
 	ai.end();
 	if (ai.pending_flow >= 0) {
 		const int s = ai.pending_flow;
 		if (!App.context->getCommandBuffer()->textureUpdate(ai.flow_out.data(), (uint16_t)(AnimInterp::FLOW_LAYER + s / 128), { AnimInterp::GRID * 2, AnimInterp::GRID },
-				{ (uint16_t)((s % 8) * 64), (uint16_t)(((s / 8) % 16) * 32) }))
-			ai.cur->flow_key = 0; // no room: match and upload again next draw
+				{ (uint16_t)((s % 8) * 64), (uint16_t)(((s / 8) % 16) * 32) }, ANIM_UPLOAD_RESERVE))
+			layer->flow_key = 0; // no room: match and upload again next draw
 		ai.pending_flow = -1;
 	}
 }
