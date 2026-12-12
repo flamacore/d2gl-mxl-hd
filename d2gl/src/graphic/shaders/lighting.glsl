@@ -61,6 +61,11 @@ uniform vec4 u_SSAO;                // depth ambient occlusion: x strength (0 of
 uniform vec4 u_SSR;                 // x: reflection strength (0 off), y: dry floor gloss, z: specular strength (0 off), w: shininess
 uniform vec4 u_Haze;                // x: distance haze strength (0 off), y: start (0 bottom of the screen, 1 top)
 uniform vec4 u_Rim;                 // x: rim light strength on characters (0 off), y: width (game px)
+uniform vec4 u_Tint;                // rgb: air color of the act (mist and haze), w: unused
+uniform vec4 u_Round;               // rounded characters: x strength (0 off), y reach (game px)
+uniform vec4 u_Shafts;              // light shafts: x air density (0 off), y sun shafts (0..1)
+uniform vec4 u_Particles;           // floating particles: x density (0 off), y brightness, z fireflies (0..1, outdoors at night)
+uniform vec4 u_Water;               // x: water strength (0 off), y: ripple size (game px), z: ripple speed
 
 in vec2 v_TexCoord;
 
@@ -90,7 +95,7 @@ vec2 orthoToPersp(vec2 s, float h)
 	float f = u_Persp.x / max(u_Persp.x - u_PerspK.x * h - u_PerspK.y * Y, 0.2 * u_Persp.x);
 	vec2 q = vec2(u_Persp.y + (s.x - u_Persp.y) * f, u_Persp.w - (Y * f - u_Persp.z));
 	vec2 C = vec2(u_Persp.y, u_Persp.w * 0.5);
-	return C + (q - C) * u_PerspK.z;
+	return C + (q - C) * u_PerspK.z + vec2(u_PerspK.w, 0.0);
 }
 
 vec2 perspToOrtho(vec2 s, float h)
@@ -98,7 +103,7 @@ vec2 perspToOrtho(vec2 s, float h)
 	if (u_Persp.x <= 0.0)
 		return s;
 	vec2 C = vec2(u_Persp.y, u_Persp.w * 0.5);
-	s = C + (s - C) / u_PerspK.z;
+	s = C + (s - vec2(u_PerspK.w, 0.0) - C) / u_PerspK.z;
 	float D = u_Persp.x;
 	float A = u_Persp.w - s.y + u_Persp.z;
 	float Y = A * (D - u_PerspK.x * h) / (D + u_PerspK.y * A);
@@ -126,10 +131,10 @@ vec2 pomCoord(vec2 pp)
 	if (u_POM.x <= 0.0 || u_Persp.x <= 0.0 || tag < 0.35)
 		return v_TexCoord;
 	vec2 C = vec2(u_Persp.y, u_Persp.w * 0.5);
-	vec2 s0 = C + (pp - C) / u_PerspK.z; // before zoom
+	vec2 s0 = C + (pp - vec2(u_PerspK.w, 0.0) - C) / u_PerspK.z; // before zoom
 	float Y = u_Persp.w - perspToOrtho(pp, 0.0).y;
 	float k = tag > 0.75 ? u_PerspK.x : 0.35 * u_PerspK.y;
-	vec2 lean = vec2(s0.x - u_Persp.y, s0.y - u_Persp.w - u_Persp.z); // y up
+	vec2 lean = -vec2(s0.x - u_Persp.y, s0.y - u_Persp.w - u_Persp.z); // y up; flipped: bumps lean up the screen, which reads as depth
 	vec2 delta = lean * (u_POM.x * k * u_PerspK.z / max(u_Persp.x - u_PerspK.y * Y, 0.2 * u_Persp.x)) / u_GameSize.xy;
 	const int N = 24;
 	float prev_layer = 1.0, prev_diff = -1.0, layer = 0.0;
@@ -295,6 +300,34 @@ void main()
 		float gy = reliefHeight(tc + dy, h0) - reliefHeight(tc - dy, h0) + 0.5 * (reliefHeight(tc + 2.0 * dy, h0) - reliefHeight(tc - 2.0 * dy, h0));
 		n = normalize(vec3(-gx * relief, -gy * relief, 1.0)); // y up, like p and the light positions
 	}
+	// Water (animated floor tiles that don't glow, so not lava): ripples from drifting noise, anchored to the world.
+	vec3 e_here = textureLod(u_EmissionTexture, tc, 0.0).rgb;
+	float water = (u_Water.x > 0.0 && hk.y < -0.5 && max(e_here.r, max(e_here.g, e_here.b)) < 0.1) ? u_Water.x : 0.0;
+	if (water > 0.0) {
+		vec2 wp = (vec2(p.x - u_Origin.x, 2.0 * (p.y - u_Origin.y)) / u_Water.y); // ground plane, world anchored
+		float wt = u_Fog.z * u_Water.z;
+		vec3 q0 = vec3(wp.x, wt, wp.y);
+		float w0 = vnoise(q0) + 0.5 * vnoise(q0 * 2.3 + vec3(3.1, 0.7 * wt, 1.7));
+		float wx = vnoise(q0 + vec3(0.15, 0.0, 0.0)) + 0.5 * vnoise((q0 + vec3(0.15, 0.0, 0.0)) * 2.3 + vec3(3.1, 0.7 * wt, 1.7));
+		float wy = vnoise(q0 + vec3(0.0, 0.0, 0.15)) + 0.5 * vnoise((q0 + vec3(0.0, 0.0, 0.15)) * 2.3 + vec3(3.1, 0.7 * wt, 1.7));
+		n = normalize(vec3(-(wx - w0) * 3.0, -(wy - w0) * 1.5, 1.0)); // screen y covers twice the ground depth
+	}
+	// Rounded characters: a sprite's outline read as the rim of a rounded body. Near an edge the normal turns toward it
+	// (out to the reach), so lights shade one side and leave the other; the middle faces the camera.
+	bool rounded = u_Round.x > 0.0 && abs(surface - 0.2) < 0.1;
+	if (rounded) {
+		vec2 pv = vec2(0.0);
+		for (int k = 0; k < 8; k++) {
+			vec2 dir = vec2(cos(float(k) * 0.785398), sin(float(k) * 0.785398));
+			for (int j = 1; j <= 3; j++) {
+				if (abs(textureLod(u_EmissionTexture, tc + dir * (u_Round.y * float(j) / 3.0) * px, 0.0).a - 0.2) > 0.1) {
+					pv += dir * (1.0 - float(j - 1) / 3.0);
+					break;
+				}
+			}
+		}
+		n = normalize(vec3(n.xy / max(n.z, 0.2) + pv * (u_Round.x / 3.0), 1.0));
+	}
 
 	// 3D: position and normal of this pixel. Normals: floor up, cards face the camera, walls face out along their base.
 	int kind = u_Depth.x > 0.0 ? int(hk.y + 0.5) : 0;
@@ -308,7 +341,7 @@ void main()
 	// Walls and characters: their soft (wrapped) shading barely moves with the normal, so their bumps get a term of
 	// their own: how much more (or less) a bump faces each light than the flat surface, with real gain. It also shapes
 	// the game's own lighting on them, which is most of their brightness.
-	bool obj_relief = relief > 0.0 && surface < 0.75;
+	bool obj_relief = (relief > 0.0 || rounded) && surface < 0.75;
 	float bump_sum = 0.0, bump_w = 0.0;
 	// Per-pixel noise for the shadow rays, anchored to the world: it scrolls with the ground instead of crawling over it.
 	// With TAA on it also steps every frame (golden ratio), so TAA averages it: no dither on thin or fading shadows.
@@ -329,6 +362,7 @@ void main()
 	float wet = 0.0;
 	if (u_Wet.x > 0.0 && receiver > 0.5)
 		wet = u_Wet.x * clamp(0.45 + (dot(around, vec3(0.3, 0.59, 0.11)) - h0) * 6.0, 0.0, 1.0);
+	wet = max(wet, water); // water: darker, mirrors, light streaks
 	vec3 refl = vec3(0.0);
 	vec3 spec = vec3(0.0);
 
@@ -484,8 +518,8 @@ void main()
 	// Screen-space reflections on the floor: the view ray mirrored about the ground rises 1 for every 2 it goes deeper,
 	// straight up the screen; the first point that passes behind a wall or character drawn there is what the floor
 	// shows. Wet ground mirrors, dry ground has a faint sheen; ripples from the relief normal, faded with distance.
-	if (u_SSR.x > 0.0 && u_Depth.x > 0.0 && kind == 0 && receiver > 0.5) {
-		float gloss = max(wet, u_SSR.y);
+	if ((u_SSR.x > 0.0 || water > 0.0) && u_Depth.x > 0.0 && kind == 0 && receiver > 0.5) {
+		float gloss = max(max(wet, u_SSR.y), water * 1.5);
 		vec3 R = vec3(n.x * 0.6, 1.0, 2.0 + n.y * 0.6);
 		const int STEPS = 16;
 		vec2 huv;
@@ -496,7 +530,7 @@ void main()
 				vec3 re = textureLod(u_EmissionTexture, huv, 0.0).rgb;
 				rc = mix(pow(rc, vec3(1.0 + d * 0.8)) * (1.0 - min(d * 0.4, 0.85)), rc, smoothstep(0.1, 0.5, max(re.r, max(re.g, re.b)))); // as dark as drawn
 				vec2 edge = min(huv, 1.0 - huv);
-				float a = gloss * u_SSR.x * (1.0 - t / 121.0) * smoothstep(0.0, 0.05, min(edge.x, edge.y));
+				float a = gloss * max(u_SSR.x, water) * (1.0 - t / 121.0) * smoothstep(0.0, 0.05, min(edge.x, edge.y));
 				color = mix(color, rc, clamp(a * 0.6, 0.0, 0.85) * (1.0 - emitter));
 				break;
 			}
@@ -504,6 +538,16 @@ void main()
 	}
 	if (u_Depth.x > 0.0) // depth darkening: the far half of the screen fades toward black (lights keep some)
 		color *= 1.0 - u_Depth2.z * smoothstep(0.0, 1.0, far) * (1.0 - 0.5 * emitter);
+
+	// How lit the scene is overall (daylight, night, a dark cave): the game's image against its unlit colors, a few taps
+	// spread over the screen. Haze and rim light follow it.
+	float amb_k = 0.0, amb_a = 0.0;
+	for (int k = 0; k < 9; k++) {
+		vec2 uv = vec2(0.2 + 0.3 * float(k % 3), 0.25 + 0.25 * float(k / 3));
+		amb_k += dot(textureLod(u_SceneTexture, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
+		amb_a += dot(textureLod(u_AlbedoTexture, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
+	}
+	amb_k = clamp(amb_k / max(amb_a, 0.05), 0.0, 1.2) * (1.0 - min(d * 0.4, 0.85));
 
 	// Ground mist: march the view ray from the top of the layer down to this pixel's surface. The ray stays on this
 	// pixel, so a point at height y lies at worldPos(p, y): floors look through the whole layer, a character's legs
@@ -517,7 +561,7 @@ void main()
 		float ds = dy * 2.236; // path length per step: the ray rises 1 per sqrt(5)
 		vec3 o = vec3(-u_Origin.x, 0.0, -2.0 * u_Origin.y); // screen -> world anchored
 		vec3 env = textureLod(u_AlbedoTexture, tc, u_GI.y + 1.0).rgb;
-		vec3 amb = mix(vec3(dot(env, vec3(0.3, 0.59, 0.11))), env, 0.35) * 1.5 * (1.0 - min(d * 0.4, 0.85));
+		vec3 amb = mix(vec3(dot(env, vec3(0.3, 0.59, 0.11))), env, 0.35) * 1.5 * (1.0 - min(d * 0.4, 0.85)) * u_Tint.rgb;
 		vec3 glow = light * (u_Lighting.x * 0.45);
 		float T = 1.0;
 		vec3 acc = vec3(0.0);
@@ -542,15 +586,74 @@ void main()
 		color = mix(color, color * T + acc, keep);
 	}
 
-	// How lit the scene is overall (daylight, night, a dark cave): the game's image against its unlit colors, a few taps
-	// spread over the screen. Haze and rim light follow it.
-	float amb_k = 0.0, amb_a = 0.0;
-	for (int k = 0; k < 9; k++) {
-		vec2 uv = vec2(0.2 + 0.3 * float(k % 3), 0.25 + 0.25 * float(k / 3));
-		amb_k += dot(textureLod(u_SceneTexture, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
-		amb_a += dot(textureLod(u_AlbedoTexture, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
+	// Light shafts: thin air lit by the strongest lights and the sun, marched along this pixel's view ray from its surface
+	// up to 120 game px. Each sample checks a short shadow ray toward the light, so walls and characters cut dark
+	// stripes into the glow: beams through doorways, past pillars, between trees.
+	if (u_Shafts.x > 0.0 && u_Depth.x > 0.0 && hk.x < 120.0) {
+		const int STEPS = 6;
+		float dy = (120.0 - hk.x) / float(STEPS);
+		vec3 acc = vec3(0.0);
+		vec2 uvd;
+		for (int k = 0; k < STEPS; k++) {
+			float y = hk.x + (float(k) + jitter) * dy;
+			vec3 Q = worldPos(perspToOrtho(pp, y), y);
+			for (int i = 0; i < min(u_LightCount, 4); i++) {
+				vec3 L3 = worldPos(u_LightPos[i].xy, u_LightHeight[i].x);
+				vec3 V = L3 - Q;
+				float x = dot(V, V) / (4.0 * u_LightPos[i].z * u_LightPos[i].z); // out to 2 radii
+				if (x >= 1.0)
+					continue;
+				float vis = 1.0;
+				for (int s = 0; s < 4; s++)
+					vis *= 1.0 - occludedAt(Q + V * ((float(s) + jitter) * 0.22 + 0.04), px, uvd);
+				acc += u_LightColor[i].rgb * u_LightPos[i].w * (1.0 - x) * (1.0 - x) / (1.0 + 10.0 * x) * vis;
+			}
+			if (u_Sun.w > 0.0 && u_Shafts.y > 0.0) {
+				float vis = 1.0;
+				for (int s = 0; s < 4; s++)
+					vis *= 1.0 - occludedAt(Q + u_Sun.xyz * ((float(s) + jitter) * 50.0 + 4.0), px, uvd);
+				acc += vec3(0.35) * amb_k * u_Tint.rgb * (u_Sun.w * u_Shafts.y) * vis;
+			}
+		}
+		color += acc * (u_Shafts.x * u_Lighting.x * dy * 0.012) * (1.0 - emitter);
 	}
-	amb_k = clamp(amb_k / max(amb_a, 0.05), 0.0, 1.2) * (1.0 - min(d * 0.4, 0.85));
+
+	// Floating particles: dust in the light, sparks near fires (lit by their color), fireflies outdoors at night. One
+	// mote per world cell on six layers above the ground, drifting slowly; only those in front of this pixel's surface.
+	if (u_Particles.x > 0.0 && u_Depth.x > 0.0) {
+		vec2 wo = vec2(-u_Origin.x, -2.0 * u_Origin.y);
+		float t = u_Fog.z;
+		vec3 pacc = vec3(0.0);
+		float night = u_Sun.w > 0.0 ? clamp(1.0 - amb_k / 0.45, 0.0, 1.0) : 0.0; // fireflies: outdoors, at night
+		for (int L = 0; L < 6; L++) {
+			float y = 10.0 + float(L) * 15.0;
+			if (y <= hk.x)
+				continue;
+			vec3 Q = worldPos(perspToOrtho(pp, y), y);
+			vec2 w = Q.xz + wo + vec2(0.0, float(L) * 37.0);
+			vec2 cell = floor(w / 24.0);
+			float h1 = hash3(vec3(cell, float(L)));
+			if (h1 > u_Particles.x * 0.35)
+				continue;
+			float h2 = hash3(vec3(cell, float(L) + 11.0)), h3 = hash3(vec3(cell, float(L) + 23.0));
+			vec2 mp = (cell + 0.5 + 0.3 * (vec2(h2, h3) - 0.5)) * 24.0 + 4.0 * vec2(sin(t * 0.37 + h2 * 6.28), sin(t * 0.29 + h3 * 6.28));
+			vec2 dd = (w - mp) * vec2(1.0, 0.5); // on screen: depth counts half
+			float a = 1.0 - smoothstep(0.25, 0.9, length(dd));
+			if (a <= 0.0)
+				continue;
+			vec3 lq = vec3(0.0);
+			for (int i = 0; i < min(u_LightCount, 8); i++) {
+				vec3 V = worldPos(u_LightPos[i].xy, u_LightHeight[i].x) - Q;
+				float x = dot(V, V) / (u_LightPos[i].z * u_LightPos[i].z);
+				lq += u_LightColor[i].rgb * u_LightPos[i].w * max(1.0 - x, 0.0) / (1.0 + 4.0 * x);
+			}
+			pacc += a * (0.6 + 0.4 * sin(t * 2.3 + h1 * 40.0)) * lq * u_Particles.y;
+			if (h1 < u_Particles.x * 0.35 * 0.25) // a quarter of them are fireflies, blinking slowly
+				pacc += a * vec3(0.75, 1.0, 0.35) * (u_Particles.z * night * smoothstep(0.6, 1.0, sin(t * 0.8 + h2 * 30.0)) * 1.5);
+		}
+		color += pacc * (1.0 - emitter);
+	}
+
 
 	// Rim light: a thin bright edge where a character borders what's behind it, strongest along the top (light from
 	// behind and above), colored by the lights around; lifts characters off the ground.
@@ -568,7 +671,7 @@ void main()
 	// as lit as the scene is: aerial perspective layers the depth.
 	if (u_Haze.x > 0.0) {
 		vec3 env = textureLod(u_AlbedoTexture, vec2(0.5, 0.75), u_GI.y + 4.0).rgb;
-		vec3 hz = mix(vec3(dot(env, vec3(0.3, 0.59, 0.11))), env, 0.5) * 1.3 * amb_k;
+		vec3 hz = mix(vec3(dot(env, vec3(0.3, 0.59, 0.11))), env, 0.5) * 1.3 * amb_k * u_Tint.rgb;
 		float farz = clamp(P.z / (2.0 * u_GameSize.y), 0.0, 1.0); // ground depth: 0 bottom of the screen, 1 top
 		color = mix(color, hz, u_Haze.x * smoothstep(u_Haze.y, 1.0, farz) * (1.0 - 0.6 * emitter));
 	}

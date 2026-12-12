@@ -80,6 +80,7 @@ class CommandBuffer {
 	glm::uvec2 m_window_size = { 0, 0 };
 	glm::uvec2 m_game_size = { 0, 0 };
 	glm::vec3 m_light_shift = { 0.0f, 0.0f, 0.0f }; // xy: game px the world moved, z: 1 = history valid
+	glm::vec3 m_player = { 0.0f, 0.0f, 0.0f };      // xy: player foot this frame (game px, y down), z: 1 = seen
 	uint32_t m_game_tex_bpp = 8;
 
 	uint8_t* m_tex_buffer = nullptr;

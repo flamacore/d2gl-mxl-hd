@@ -118,7 +118,7 @@ bool saveString(LPCSTR section, LPCSTR key, const std::string& val)
 
 void saveIni()
 {
-	static char buf[8192] = { 0 }; // the Graphic section alone formats to ~3.3 KB; sprintf_s aborts on overflow
+	static char buf[16384] = { 0 }; // the Graphic section alone formats to ~7 KB; sprintf_s aborts on overflow
 	std::ofstream out_file;
 	out_file.open(App.ini_file);
 
@@ -204,6 +204,8 @@ void saveIni()
 		"persp_strength=%.3f\n"
 		"persp_tilt=%.3f\n"
 		"persp_zoom=%.3f\n"
+		"; persp_fill: zoom in until the corners always hold ground (rarely needed: the game draws past its view).\n"
+		"persp_fill=%s\n"
 		"; pom: parallax occlusion of floor and wall bumps (needs persp); pom_depth: 2-32 game px.\n"
 		"pom=%s\n"
 		"pom_depth=%.3f\n"
@@ -287,6 +289,36 @@ void saveIni()
 		"specular=%s\n"
 		"specular_strength=%.2f\n"
 		"specular_shininess=%.0f\n"
+		"; Act colors (needs lighting): mist and haze take each act's air color. strength: 0-1, cave_mist: 0-1 (indoors: denser mist).\n"
+		"air=%s\n"
+		"air_strength=%.2f\n"
+		"air_cave_mist=%.2f\n"
+		"; Rounded characters (needs lighting). strength: 0-3, reach: 2-16 game px from the outline.\n"
+		"round=%s\n"
+		"round_strength=%.2f\n"
+		"round_reach=%.1f\n"
+		"; Light shafts (needs depth). strength: 0-2, sun: 0-1 (sun shafts outdoors).\n"
+		"shafts=%s\n"
+		"shafts_strength=%.2f\n"
+		"shafts_sun=%.2f\n"
+		"; Floating particles (needs depth). density: 0-1, brightness: 0-3, fireflies: 0-1.\n"
+		"particles=%s\n"
+		"particles_density=%.2f\n"
+		"particles_brightness=%.2f\n"
+		"particles_fireflies=%.2f\n"
+		"; The player's own light (needs lighting), casts shadows. strength: 0-2, radius: 80-500 game px.\n"
+		"player_light=%s\n"
+		"player_light_strength=%.2f\n"
+		"player_light_radius=%.0f\n"
+		"; Water ripples and reflections (needs depth). strength: 0-2, size: 4-40 game px, speed: 0-2.\n"
+		"water=%s\n"
+		"water_strength=%.2f\n"
+		"water_size=%.0f\n"
+		"water_speed=%.2f\n"
+		"; Camera life (needs persp): trails the player, zooms in during fights. lag: 2-24 game px, fight_zoom: 0-0.15.\n"
+		"camera_life=%s\n"
+		"camera_life_lag=%.0f\n"
+		"camera_life_fight_zoom=%.3f\n"
 		"; Shadows from the strongest lights. softness: light size in game px, height: light height in game px.\n"
 		"shadows=%s\n"
 		"shadows_strength=%.3f\n"
@@ -329,6 +361,7 @@ void saveIni()
 		App.persp.strength.value,
 		App.persp.tilt.value,
 		App.persp.zoom.value,
+		boolString(App.persp.fill),
 		boolString(App.pom.active),
 		App.pom.depth.value,
 		boolString(App.dof.active),
@@ -373,6 +406,13 @@ void saveIni()
 		boolString(App.ssao.active), App.ssao.strength.value, App.ssao.radius.value,
 		boolString(App.ssr.active), App.ssr.strength.value, App.ssr.gloss.value,
 		boolString(App.specular.active), App.specular.strength.value, App.specular.shininess.value,
+		boolString(App.air.active), App.air.strength.value, App.air.cave_mist.value,
+		boolString(App.round.active), App.round.strength.value, App.round.reach.value,
+		boolString(App.shafts.active), App.shafts.strength.value, App.shafts.sun.value,
+		boolString(App.particles.active), App.particles.density.value, App.particles.brightness.value, App.particles.fireflies.value,
+		boolString(App.player_light.active), App.player_light.strength.value, App.player_light.radius.value,
+		boolString(App.water.active), App.water.strength.value, App.water.size.value, App.water.speed.value,
+		boolString(App.cam_life.active), App.cam_life.lag.value, App.cam_life.fight_zoom.value,
 		boolString(App.shadows.active),
 		App.shadows.strength.value,
 		App.shadows.softness.value,
@@ -525,6 +565,7 @@ void loadIni()
 		App.persp.strength.value = getFloat("Graphic", "persp_strength", App.persp.strength);
 		App.persp.tilt.value = getFloat("Graphic", "persp_tilt", App.persp.tilt);
 		App.persp.zoom.value = getFloat("Graphic", "persp_zoom", App.persp.zoom);
+		App.persp.fill = getBool("Graphic", "persp_fill", App.persp.fill);
 		App.pom.active = getBool("Graphic", "pom", App.pom.active);
 		App.pom.depth.value = getFloat("Graphic", "pom_depth", App.pom.depth);
 		App.dof.active = getBool("Graphic", "dof", App.dof.active);
@@ -568,6 +609,13 @@ void loadIni()
 		LOAD_FX(ssao, std::pair{ "ssao_strength", &App.ssao.strength }, std::pair{ "ssao_radius", &App.ssao.radius })
 		LOAD_FX(ssr, std::pair{ "ssr_strength", &App.ssr.strength }, std::pair{ "ssr_gloss", &App.ssr.gloss })
 		LOAD_FX(specular, std::pair{ "specular_strength", &App.specular.strength }, std::pair{ "specular_shininess", &App.specular.shininess })
+		LOAD_FX(air, std::pair{ "air_strength", &App.air.strength }, std::pair{ "air_cave_mist", &App.air.cave_mist })
+		LOAD_FX(round, std::pair{ "round_strength", &App.round.strength }, std::pair{ "round_reach", &App.round.reach })
+		LOAD_FX(shafts, std::pair{ "shafts_strength", &App.shafts.strength }, std::pair{ "shafts_sun", &App.shafts.sun })
+		LOAD_FX(particles, std::pair{ "particles_density", &App.particles.density }, std::pair{ "particles_brightness", &App.particles.brightness }, std::pair{ "particles_fireflies", &App.particles.fireflies })
+		LOAD_FX(player_light, std::pair{ "player_light_strength", &App.player_light.strength }, std::pair{ "player_light_radius", &App.player_light.radius })
+		LOAD_FX(water, std::pair{ "water_strength", &App.water.strength }, std::pair{ "water_size", &App.water.size }, std::pair{ "water_speed", &App.water.speed })
+		App.cam_life.active = getBool("Graphic", "camera_life", App.cam_life.active); LOAD_FX(cam_life, std::pair{ "camera_life_lag", &App.cam_life.lag }, std::pair{ "camera_life_fight_zoom", &App.cam_life.fight_zoom })
 #undef LOAD_FX
 		App.depth.lights.value = getFloat("Graphic", "depth_shadow_lights", App.depth.lights);
 		App.depth.thickness.value = getFloat("Graphic", "depth_thickness", App.depth.thickness);

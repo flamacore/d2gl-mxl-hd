@@ -146,6 +146,9 @@ class Context {
 	float m_wetness = 0.0f;          // 0 dry .. 1 soaked
 	int m_wet_level = -1;
 	float m_outdoor = 0.0f;          // sun/moon: 0 inside .. 1 outdoors, faded
+	glm::vec3 m_air_tint = glm::vec3(1.0f); // act air color, faded
+	glm::vec2 m_player_foot = { 0.0f, 0.0f }; // player's foot point this frame (game px, y down)
+	bool m_player_seen = false;
 	size_t m_wall_vstart = SIZE_MAX; // first vertex of the wall tile being drawn (ground lines filled in by addWallSegment)
 	std::chrono::steady_clock::time_point m_wet_time = std::chrono::steady_clock::now();
 

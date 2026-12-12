@@ -94,7 +94,7 @@ it parks every effect without losing your settings, for a quick comparison.
 
 | Section | What you can change |
 |---|---|
-| Perspective Camera | on/off, strength (camera distance), tilt, zoom |
+| Perspective Camera | on/off, strength (camera distance), tilt, zoom, fill corners; Camera Life (trailing camera, fight zoom) |
 | Parallax Depth | on/off, bump depth |
 | Depth of Field | on/off, blur, focus range |
 | Sprite Filter | on/off, strength, edge threshold, steering kernel or xBR |
@@ -114,21 +114,27 @@ it parks every effect without losing your settings, for a quick comparison.
 | Depth Occlusion | strength, radius |
 | Reflections | strength, gloss of dry floors (wet floors mirror) |
 | Specular Highlights | strength, shininess |
+| Act Colors | how strongly each act tints the mist and haze, thicker cave mist |
+| Rounded Characters | strength, reach from the outline |
+| Light Shafts | strength, sun shafts |
+| Floating Particles | density, brightness, fireflies |
+| Player Light | strength, radius (casts shadows) |
+| Water | strength, ripple size, ripple speed |
 | 3D Depth | 3D point lights, depth darkening, a debug view of the depth |
 
 Some effects lean on others: **Parallax Depth** needs the perspective camera and dynamic lighting, **Depth of Field** needs TAA, and
 **3D Depth** makes Light Shadows trace every shadowed light. Sun & Moon, Depth Occlusion, Reflections and Specular Highlights need
 3D Depth. With TAA on, traced shadows are smoothed over frames, so thin and fading shadows don't look dithered.
 
-**Performance tips:** the heaviest parts are traced shadows (lower "shadowed lights"), Sun & Moon shadows, reflections, ground mist and parallax depth. Turn those
+**Performance tips:** the defaults render at internal scale 2. The heaviest parts are traced shadows (lower "shadowed lights"), Sun & Moon shadows, light shafts, reflections, ground mist and parallax depth. Turn those
 down first if your frame rate drops.
 
 ## Known limitations
 
 - **Glide only.** DDraw mode runs plain D2GL.
 - **Perspective camera:** the game still thinks in its flat layout. Mouse picking is mapped through the camera, but ground item
-  labels stay at their flat positions. Below zoom 1.0 the top corners can show a little past the area the game draws, where trees and
-  monsters may be missing.
+  labels stay at their flat positions. The game is told to draw past its own view so the narrower far rows still reach the corners;
+  if a corner ever shows empty space, **Fill Corners** zooms in until it doesn't.
 - **Fake 3D:** depth, relief and parallax are reconstructed from 2D sprites and their brightness, so they're convincing rather than
   exact. Some sprites can light or shadow oddly.
 - **Exiting the game** can show an "UNHANDLED EXCEPTION: ACCESS_VIOLATION" box. This happens with plain Median XL too; press Enter

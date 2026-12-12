@@ -372,7 +372,21 @@ void Menu::draw()
 						drawDescription("Tilt: + looks more top-down (tall things lean more), - flatter (depth converges more).", m_colors[Color::Gray], 12);
 						drawSlider_m(float, "", App.persp.zoom, "%.2f", "", persp_zoom)
 							saveFloat("Graphic", "persp_zoom", App.persp.zoom.value);
-						drawDescription("Zoom: 1 = the original game's scale at your character; below 1 shows a little past the game's view at the top corners.", m_colors[Color::Gray], 12);
+						drawDescription("Zoom: 1 = the original game's scale at your character.", m_colors[Color::Gray], 12);
+						drawCheckbox_m("Fill Corners", App.persp.fill, "Zooms in until the corners always hold ground. Rarely needed: the game now draws past its own view for the camera.", persp_fill)
+							saveBool("Graphic", "persp_fill", App.persp.fill);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Camera Life##hdr")) {
+					drawCheckbox_m("Enable Camera Life", App.cam_life.active, "The camera trails you a little when you start moving and leans in during fights (needs Perspective Camera).", camera_life)
+						saveBool("Graphic", "camera_life", App.cam_life.active);
+					ImGui::BeginDisabled(!App.cam_life.active);
+						drawSlider_m(float, "", App.cam_life.lag, "%.0f", "", camera_life_lag)
+							saveFloat("Graphic", "camera_life_lag", App.cam_life.lag.value);
+						drawDescription("How far it trails (game px).", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.cam_life.fight_zoom, "%.3f", "", camera_life_fight_zoom)
+							saveFloat("Graphic", "camera_life_fight_zoom", App.cam_life.fight_zoom.value);
+						drawDescription("Extra zoom in fights.", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
 				if (ImGui::CollapsingHeader("Parallax Depth##hdr")) {
@@ -652,6 +666,84 @@ void Menu::draw()
 						drawSlider_m(float, "", App.specular.shininess, "%.0f", "", specular_shininess)
 							saveFloat("Graphic", "specular_shininess", App.specular.shininess.value);
 						drawDescription("Higher = smaller, sharper highlights.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Act Colors##hdr")) {
+					drawCheckbox_m("Enable Act Colors", App.air.active, "Mist and haze take each act's air color (sand, swamp, embers, cold); caves get thicker mist.", air)
+						saveBool("Graphic", "air", App.air.active);
+					ImGui::BeginDisabled(!App.air.active);
+						drawSlider_m(float, "", App.air.strength, "%.2f", "", air_strength)
+							saveFloat("Graphic", "air_strength", App.air.strength.value);
+						drawDescription("How strongly the act colors the air.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.air.cave_mist, "%.2f", "", air_cave_mist)
+							saveFloat("Graphic", "air_cave_mist", App.air.cave_mist.value);
+						drawDescription("Indoors: denser mist reaching further in.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Rounded Characters##hdr")) {
+					drawCheckbox_m("Enable Rounded Characters", App.round.active, "Characters and props are shaded as rounded bodies: lights brighten the side facing them, the other side falls dark.", round)
+						saveBool("Graphic", "round", App.round.active);
+					ImGui::BeginDisabled(!App.round.active);
+						drawSlider_m(float, "", App.round.strength, "%.2f", "", round_strength)
+							saveFloat("Graphic", "round_strength", App.round.strength.value);
+						drawDescription("How round they look.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.round.reach, "%.1f", "", round_reach)
+							saveFloat("Graphic", "round_reach", App.round.reach.value);
+						drawDescription("How far in from the outline the rounding reaches (game px).", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Light Shafts##hdr")) {
+					drawCheckbox_m("Enable Light Shafts", App.shafts.active, "The air around lights glows, cut into beams by walls and characters (needs 3D Depth).", shafts)
+						saveBool("Graphic", "shafts", App.shafts.active);
+					ImGui::BeginDisabled(!App.shafts.active);
+						drawSlider_m(float, "", App.shafts.strength, "%.2f", "", shafts_strength)
+							saveFloat("Graphic", "shafts_strength", App.shafts.strength.value);
+						drawDescription("Thickness of the lit air.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.shafts.sun, "%.2f", "", shafts_sun)
+							saveFloat("Graphic", "shafts_sun", App.shafts.sun.value);
+						drawDescription("Sun shafts outdoors.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Floating Particles##hdr")) {
+					drawCheckbox_m("Enable Floating Particles", App.particles.active, "Dust and sparks drifting in the light, fireflies outdoors at night (needs 3D Depth).", particles)
+						saveBool("Graphic", "particles", App.particles.active);
+					ImGui::BeginDisabled(!App.particles.active);
+						drawSlider_m(float, "", App.particles.density, "%.2f", "", particles_density)
+							saveFloat("Graphic", "particles_density", App.particles.density.value);
+						drawDescription("How many.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.particles.brightness, "%.2f", "", particles_brightness)
+							saveFloat("Graphic", "particles_brightness", App.particles.brightness.value);
+						drawDescription("How bright they get in the light.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.particles.fireflies, "%.2f", "", particles_fireflies)
+							saveFloat("Graphic", "particles_fireflies", App.particles.fireflies.value);
+						drawDescription("Fireflies outdoors at night.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Player Light##hdr")) {
+					drawCheckbox_m("Enable Player Light", App.player_light.active, "You carry a warm light that lights the area around you and casts shadows (with Light Shadows on).", player_light)
+						saveBool("Graphic", "player_light", App.player_light.active);
+					ImGui::BeginDisabled(!App.player_light.active);
+						drawSlider_m(float, "", App.player_light.strength, "%.2f", "", player_light_strength)
+							saveFloat("Graphic", "player_light_strength", App.player_light.strength.value);
+						drawDescription("Brightness of your light.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.player_light.radius, "%.0f", "", player_light_radius)
+							saveFloat("Graphic", "player_light_radius", App.player_light.radius.value);
+						drawDescription("Reach of your light (game px).", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Water##hdr")) {
+					drawCheckbox_m("Enable Water", App.water.active, "Ripples, reflections and highlights on water (needs 3D Depth).", water)
+						saveBool("Graphic", "water", App.water.active);
+					ImGui::BeginDisabled(!App.water.active);
+						drawSlider_m(float, "", App.water.strength, "%.2f", "", water_strength)
+							saveFloat("Graphic", "water_strength", App.water.strength.value);
+						drawDescription("Strength of the ripples and reflections.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.water.size, "%.0f", "", water_size)
+							saveFloat("Graphic", "water_size", App.water.size.value);
+						drawDescription("Ripple size (game px).", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.water.speed, "%.2f", "", water_speed)
+							saveFloat("Graphic", "water_speed", App.water.speed.value);
+						drawDescription("Ripple speed.", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
 				if (ImGui::CollapsingHeader("3D Depth##hdr")) {

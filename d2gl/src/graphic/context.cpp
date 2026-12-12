@@ -462,6 +462,24 @@ void Context::renderThread(void* context)
 		bool taa_now = false;
 		for (uint32_t i = 0; i < cmd->m_count; i++)
 			taa_now |= cmd->m_commands[i].type == CommandType::TAA;
+		{ // Camera life: the image keeps last frame's place when the world scrolls, then eases back (the view trails the
+			// player); fights (spells near the player) zoom in a little. Teleports and big jumps reset it.
+			static auto t0 = std::chrono::steady_clock::now();
+			const auto now = std::chrono::steady_clock::now();
+			const float dt = std::min(std::chrono::duration<float>(now - t0).count(), 0.1f);
+			t0 = now;
+			auto& cl = App.cam_life;
+			const glm::vec2 sh = cmd->m_light_shift.z > 0.0f ? glm::vec2(cmd->m_light_shift.x, cmd->m_light_shift.y) : glm::vec2(0.0f);
+			if (!cl.active || !App.persp.active || glm::length(sh) > 64.0f)
+				cl.offset = glm::vec2(0.0f);
+			else {
+				cl.offset = (cl.offset - sh) * expf(-dt * 3.0f);
+				if (const float l = glm::length(cl.offset); l > cl.lag.value)
+					cl.offset *= cl.lag.value / l;
+			}
+			const float zt = cl.active ? 1.0f + cl.fight * cl.fight_zoom.value : 1.0f;
+			cl.zoom += (zt - cl.zoom) * std::min(dt / (zt > cl.zoom ? 1.0f : 3.0f), 1.0f);
+		}
 		if (ISGLIDE3X()) {
 			auto halton = [](uint32_t i, uint32_t b) { float f = 1.0f, r = 0.0f; for (; i; i /= b) { f /= (float)b; r += f * (float)(i % b); } return r; };
 			const uint32_t k = frame_no % 8 + 1;
@@ -589,7 +607,7 @@ void Context::renderThread(void* context)
 						}
 					}
 					pl.update(3 + (int)log2f((float)RENDERSCALE()), gs, shift, App.lighting.smoothing.value, App.lighting.radius.value,
-						traced ? (int)App.depth.lights.value : 12, [&](glm::vec2 pos) {
+						(traced ? (int)App.depth.lights.value : 12) - (App.player_light.active && cmd->m_player.z > 0.0f ? 1 : 0), [&](glm::vec2 pos) { // the player light takes a slot
 							const glm::vec2 ls = { pos.x, gs.y - pos.y }; // y down
 							float h = 32.0f;
 							bool found = false;
@@ -602,6 +620,30 @@ void Context::renderThread(void* context)
 							}
 							return h;
 						});
+
+					// The player's own light: carried a little in front of the body, at chest height, first in line for a
+					// shadow slot (the player's own sprite doesn't shadow it: it stands behind the light).
+					if (App.player_light.active && cmd->m_player.z > 0.0f) {
+						const int n = std::min(pl.count, PointLights::MAX - 1);
+						for (int i = n; i > 0; i--) {
+							pl.u_pos[i] = pl.u_pos[i - 1];
+							pl.u_color[i] = pl.u_color[i - 1];
+							pl.u_height[i] = pl.u_height[i - 1];
+						}
+						const float h = 64.0f;
+						pl.u_pos[0] = { cmd->m_player.x, gs.y - cmd->m_player.y + h - 6.0f, App.player_light.radius.value, App.player_light.strength.value };
+						pl.u_color[0] = { 1.0f, 0.88f, 0.7f, 1.0f };
+						pl.u_height[0] = { h, 0.0f, 0.0f, 0.0f };
+						pl.count = n + 1;
+						pl.shadowed = std::min(pl.shadowed + 1, n + 1); // its slot was kept free in update()
+					}
+					{ // fight level for the camera: moving lights (spells) near the player
+						float f = 0.0f;
+						for (const auto& l : pl.lights)
+							if (l.still < 0.5f && glm::length(l.pos - gs * 0.5f) < 300.0f)
+								f += l.strength;
+						App.cam_life.fight = glm::clamp(f / 3.0f, 0.0f, 1.0f);
+					}
 
 					// Shadows of the strongest lights: every caster sprite is projected along the ground away from
 					// the light (projective, from its foot point and the light height), from SHADOW_SAMPLES points on
@@ -721,7 +763,8 @@ void Context::renderThread(void* context)
 					ctx->m_lighting_pipeline->setUniformVec4f("u_POM", { App.pom.active ? App.pom.depth.value : 0.0f, 0.0f, 0.0f, 0.0f });
 					static const auto fog_t0 = std::chrono::steady_clock::now(); // the mist drifts in real time
 					const float fog_t = std::chrono::duration<float>(std::chrono::steady_clock::now() - fog_t0).count();
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Fog", { App.fog.active ? App.fog.density.value : 0.0f, App.fog.height.value, fog_t, App.fog.start.value });
+					const float cave = App.air.active ? App.air.cave_mist.value * (1.0f - ctx->m_outdoor) : 0.0f; // indoors: denser, reaching further in
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Fog", { App.fog.active ? App.fog.density.value * (1.0f + cave) : 0.0f, App.fog.height.value, fog_t, App.fog.start.value * (1.0f - 0.5f * cave) });
 					const float rad = 0.0174533f;
 					const float az = App.sun.direction.value * rad, el = App.sun.elevation.value * rad;
 					const bool d3 = App.depth.active;
@@ -732,6 +775,11 @@ void Context::renderThread(void* context)
 					ctx->m_lighting_pipeline->setUniformVec4f("u_SSAO", { App.ssao.active && d3 ? App.ssao.strength.value : 0.0f, App.ssao.radius.value, 0.0f, 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_SSR", { App.ssr.active && d3 ? App.ssr.strength.value : 0.0f, App.ssr.gloss.value, App.specular.active && d3 ? App.specular.strength.value : 0.0f, App.specular.shininess.value });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Haze", { App.haze.active ? App.haze.strength.value : 0.0f, App.haze.start.value, 0.0f, 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Tint", { glm::mix(glm::vec3(1.0f), ctx->m_air_tint, App.air.active ? App.air.strength.value : 0.0f), 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Round", { App.round.active ? App.round.strength.value : 0.0f, App.round.reach.value, 0.0f, 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Shafts", { App.shafts.active && d3 ? App.shafts.strength.value : 0.0f, App.shafts.sun.value, 0.0f, 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Particles", { App.particles.active && d3 ? App.particles.density.value : 0.0f, App.particles.brightness.value, App.particles.fireflies.value, 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Water", { App.water.active && d3 ? App.water.strength.value : 0.0f, App.water.size.value, App.water.speed.value, 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Rim", { App.rim.active ? App.rim.strength.value : 0.0f, App.rim.width.value, 0.0f, 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Wet", { App.wet.active ? ctx->m_wetness : 0.0f, App.wet.darken.value, App.wet.reflections.value, App.wet.length.value });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_ShadowParams", { (float)shadowed, App.shadows.strength.value, App.shadows.reach.value, App.lighting.relief.value });
@@ -1079,6 +1127,7 @@ void Context::onStageChange()
 				glm::ivec2 shift = { 0, 0 };
 				const bool valid = modules::MotionPrediction::Instance().worldScreenDelta(shift);
 				m_command_buffer[m_frame_index].m_light_shift = { (float)shift.x, (float)shift.y, valid ? 1.0f : 0.0f };
+				m_command_buffer[m_frame_index].m_player = { m_player_foot, m_player_seen ? 1.0f : 0.0f }; // per frame: the render thread lags behind
 			}
 			if (world && App.lighting.active) {
 				uint32_t casters = 0;
@@ -1160,6 +1209,7 @@ void Context::beginFrame()
 	m_vertices.count = m_vertices.start = 0;
 	m_vertices.ptr = m_vertices.data[m_frame_index].data();
 	m_casters.clear();
+	m_player_seen = false;
 
 	{ // Wet floors: rain soaks the ground in a few seconds and it dries over half a minute; a new area starts dry.
 		const auto now = std::chrono::steady_clock::now();
@@ -1175,7 +1225,38 @@ void Context::beginFrame()
 		// Sun/moon: outdoors by Levels.txt IsInside (record +0x08); 1.13c only. ponytail: other versions stay inside.
 		const uint8_t* txt = (level > 0 && isVer(V_113c)) ? d2::getLevelTxt(level) : nullptr;
 		const float outdoor = txt && !txt[8] ? 1.0f : 0.0f;
+		// Air color per act (Levels.txt act, record +0x03): grey-green, sand, swamp green, ember red, cold blue.
+		static const glm::vec3 tints[5] = { { 0.9f, 1.0f, 0.92f }, { 1.18f, 1.0f, 0.74f }, { 0.78f, 1.06f, 0.78f }, { 1.3f, 0.62f, 0.5f }, { 0.84f, 0.95f, 1.18f } };
+		const glm::vec3 tint = txt && txt[3] < 5 ? tints[txt[3]] : glm::vec3(1.0f);
+		m_air_tint += (tint - m_air_tint) * std::min(dt * 2.0f, 1.0f);
 		m_outdoor += (outdoor - m_outdoor) * std::min(dt * 2.0f, 1.0f);
+
+		// Perspective: the far rows come out narrower than the screen (and a zoom below 1 shrinks everything), so the
+		// game must draw past its flat view. Its world draw culls against the view's RECT (+0x14), set only when the
+		// view changes: widen it by what the camera needs at each corner (plus the lag margin), restore it when off.
+		if (isVer(V_113c) && d2::game_view && *d2::game_view) {
+			static uint8_t* last_view = nullptr;
+			static glm::ivec4 orig, written;
+			glm::ivec4* r = (glm::ivec4*)(*d2::game_view + 0x14);
+			if (*d2::game_view != last_view || *r != written) {
+				orig = *r;
+				last_view = *d2::game_view;
+			}
+			glm::ivec4 want = orig;
+			const glm::vec2 gs = glm::vec2(App.game.size);
+			if (const PerspCam cam = perspCamera(gs); cam.p.x > 0.0f && level > 0) {
+				const float m = (App.cam_life.active ? App.cam_life.lag.value : 0.0f) + 16.0f;
+				glm::vec4 need(0.0f); // left, top, right, bottom (game px past the screen)
+				for (const glm::vec2 c : { glm::vec2(0.0f), glm::vec2(gs.x, 0.0f), glm::vec2(0.0f, gs.y), gs }) {
+					const glm::vec2 g = perspScreenToGround(c, cam);
+					need = glm::max(need, glm::vec4(-g.x, -g.y, g.x - gs.x, g.y - gs.y));
+				}
+				const glm::ivec4 add = glm::ivec4(glm::min(need + m, glm::vec4(800.0f))); // ponytail: capped; rooms past ~800 px may not be loaded anyway
+				want = orig + glm::ivec4(-add.x, -add.y, add.z, add.w);
+			}
+			*r = want;
+			written = want;
+		}
 		m_weather_vertices = 0;
 	}
 
@@ -1333,6 +1414,13 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 			m_vertices.ptr->ground = { (int16_t)glm::clamp(vertex->y - (float)offset.y + (float)App.game.roof_height, -32000.0f, 32000.0f), 5 };
 		else if (App.game.anchor_valid && App.game.draw_class != 4)
 			m_vertices.ptr->ground = { (int16_t)glm::clamp(App.game.draw_anchor.y - offset.y, -32000, 32000), 4 };
+	}
+	if (App.game.tile_animated && App.game.draw_class == 2 && App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World)
+		m_vertices.ptr->ground = { 0, 6 }; // water (or lava): a floor the lighting pass ripples
+	if (App.game.anchor_valid && App.game.draw_class == 1 && !m_player_seen && d2::currently_drawing_unit && d2::currently_drawing_unit == d2::getPlayerUnit() &&
+		App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World) {
+		m_player_foot = glm::vec2(App.game.draw_anchor - offset);
+		m_player_seen = true;
 	}
 	if (App.game.anchor_valid && App.taa.active && App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World) {
 		const glm::vec2 m = glm::clamp(glm::round(App.game.draw_motion * 16.0f), -32000.0f, 32000.0f);

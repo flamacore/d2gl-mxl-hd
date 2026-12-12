@@ -46,7 +46,7 @@ vec2 orthoToPersp(vec2 s, float h)
 	float f = u_Persp.x / max(u_Persp.x - u_PerspK.x * h - u_PerspK.y * Y, 0.2 * u_Persp.x);
 	vec2 q = vec2(u_Persp.y + (s.x - u_Persp.y) * f, u_Persp.w - (Y * f - u_Persp.z));
 	vec2 C = vec2(u_Persp.y, u_Persp.w * 0.5);
-	return C + (q - C) * u_PerspK.z;
+	return C + (q - C) * u_PerspK.z + vec2(u_PerspK.w, 0.0);
 }
 
 vec2 perspToOrtho(vec2 s, float h)
@@ -54,7 +54,7 @@ vec2 perspToOrtho(vec2 s, float h)
 	if (u_Persp.x <= 0.0)
 		return s;
 	vec2 C = vec2(u_Persp.y, u_Persp.w * 0.5);
-	s = C + (s - C) / u_PerspK.z;
+	s = C + (s - vec2(u_PerspK.w, 0.0) - C) / u_PerspK.z;
 	float D = u_Persp.x;
 	float A = u_Persp.w - s.y + u_Persp.z;
 	float Y = A * (D - u_PerspK.x * h) / (D + u_PerspK.y * A);

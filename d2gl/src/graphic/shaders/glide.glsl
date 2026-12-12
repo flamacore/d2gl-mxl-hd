@@ -84,12 +84,12 @@ void main()
 	// beyond what the game draws; the image is shifted up so the player stays centred. Homogeneous w keeps textures
 	// perspective-correct. The lighting pass maps pixels back (perspToOrtho).
 	if (u_Persp.x > 0.0 && ((TexIds.y >> 8) & 7) != 0 && u_Shadow.x <= 0.0) {
-		float h = Ground.y > 0.5 ? max(Ground.x - Position.y, 0.0) : 0.0;
+		float h = Ground.y > 0.5 && Ground.y < 5.5 ? max(Ground.x - Position.y, 0.0) : 0.0; // 6: water, a floor
 		float c = u_PerspK.x * h + u_PerspK.y * Position.y;
 		float wq = max((u_Persp.x - c) / u_Persp.x, 0.2);
 		vec2 s = vec2(u_Persp.y + (Position.x - u_Persp.y) / wq, Position.y / wq - u_Persp.z);
 		vec2 C = vec2(u_Persp.y, u_Persp.w * 0.5);
-		s = C + (s - C) * u_PerspK.z;
+		s = C + (s - C) * u_PerspK.z + vec2(u_PerspK.w, 0.0); // w: camera lag
 		vec4 cp = u_MVP * vec4(s, 0.0, 1.0);
 		gl_Position = vec4(cp.xyz * wq, wq);
 	}
@@ -456,8 +456,8 @@ void main()
 	// wall. Only opaque draws write it (the blend state keeps it for the rest), with the art's alpha.
 	// Kinds 4 (foot for perspective only) and 5 (roof: height, floor kind) come from the perspective camera.
 	float gk = v_Ground.y;
-	bool gh = (gk > 0.5 && gk < 3.5) || gk > 4.5;
-	FragHeight = vec4(gh ? max(v_Ground.x - v_Ground.z, 0.0) : 0.0, gk < 3.5 ? gk : 0.0, 0.0, FragColor.a);
+	bool gh = (gk > 0.5 && gk < 3.5) || (gk > 4.5 && gk < 5.5);
+	FragHeight = vec4(gh ? max(v_Ground.x - v_Ground.z, 0.0) : 0.0, gk < 3.5 ? gk : (gk > 5.5 ? -1.0 : 0.0), 0.0, FragColor.a); // 6: water tile -> -1
 	FragMotion = vec4(v_Motion, 0.0, FragColor.a);
 
 	FragColorMap = vec4(0.0);

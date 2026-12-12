@@ -162,6 +162,7 @@ extern getUnitState_t getUnitState_Fn;
 extern getUnitRoom_t getUnitRoom;
 extern getLevelNoByRoom_t getLevelNoByRoom;
 extern getLevelTxt_t getLevelTxt;
+extern uint8_t** game_view; // 1.13c: world view; RECT at +0x14 culls what the world draw sends (SetRect -80,-80,w+80,h-47)
 extern uintptr_t getLevelName_Fn;
 extern AutomapStart_t AutomapStart;
 extern AutomapEnd_t AutomapEnd;
