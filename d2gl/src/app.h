@@ -151,6 +151,7 @@ struct D2GLApp {
 	} sprite_filter;
 
 	bool hd2d = true; // master switch of everything on the HD-2D tab, for quick before/after
+	Range<int> fx_scale = { 50, 25, 100 }; // % of the render size the costly effects (3D shadows, ray tracing) are worked out at
 
 	struct { // perspective camera over the world (glide): vertices projected from their fake 3D position
 		bool active = true;
@@ -184,6 +185,20 @@ struct D2GLApp {
 		bool active = true;
 		Range<float> blend = { 0.195f, 0.04f, 0.5f }; // weight of the current frame
 	} taa;
+
+	struct { // NVIDIA DLSS (glide, HD-2D) through the 64-bit helper d2rt.exe; players supply NVIDIA's DLLs. Takes TAA's place.
+		Select<int> mode = { 0, { { "Off", 0 }, { "DLAA", 1 } } };
+		bool nr = false; // DLSS 5 neural rendering (unofficial: nvngx_dlssnr.dll, RTX 50 officially)
+		Range<float> nr_strength = { 1.0f, 0.0f, 2.0f };  // how much of the model's picture is used
+		Range<float> nr_colour = { 1.0f, 0.0f, 1.0f };    // 0: its light only, 1: its colour too
+		Range<float> nr_guard = { 2.0f, 1.0f, 8.0f };     // cap on how much brighter it may make a pixel
+		Select<int> nr_style = { 0, { { "Default", 0 }, { "Natural", 1 }, { "Cinematic", 2 } } };
+		Select<int> nr_preset = { 0, { { "Default", 0 }, { "1", 1 }, { "2", 2 }, { "3", 3 } } };
+		Range<float> nr_intensity = { 1.0f, 0.0f, 2.0f };
+		Range<float> nr_structure = { 1.0f, 0.0f, 2.0f }; // local structure strength
+		Range<float> nr_tone = { 1.0f, 0.0f, 2.0f };      // local tone strength
+		Range<int> nr_scale = { 67, 50, 100 };            // the model's working resolution (%): its cost grows with pixels
+	} dlss;
 
 	struct {
 		bool active = true;
@@ -466,6 +481,10 @@ constexpr inline bool ISGLIDE3X()
 
 // Game framebuffer multiplier (glide only).
 inline uint32_t RENDERSCALE() { return ISGLIDE3X() ? App.game.internal_scale : 1; }
+
+// NVIDIA DLSS on (HD-2D only): it takes TAA's place, with the same jittered frames and motion.
+inline bool DLSSON() { return ISGLIDE3X() && App.hd2d && (App.dlss.mode.selected > 0 || App.dlss.nr); }
+inline bool TEMPORAL() { return App.taa.active || DLSSON(); }
 
 constexpr inline float FLOATVAL(float glide3x, float ddraw)
 {

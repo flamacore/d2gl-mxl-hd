@@ -24,18 +24,19 @@ void main()
 #elif FRAGMENT
 
 layout(location = 0) out vec4 FragColor;
+layout(location = 1) out vec4 FragColor2; // DLSS guides pass: motion
 
 uniform sampler2D u_Texture; // current frame (jittered)
 uniform sampler2D u_History; // previous result, RGBA16F
 uniform vec4 u_TAA;          // xy: uv the world moved since the last frame, z: weight of the current frame, w: 1 = history valid
-uniform vec4 u_TAAMotion;    // xy: 1 / game size
+uniform vec4 u_TAAMotion;    // xy: 1 / game size, zw: render size
 in vec2 v_TexCoord;
 
 uniform sampler2D u_Motion;  // xy: game px a unit's pixel moved since the last frame (y down), 0: static world
 uniform sampler2D u_Height;  // x: height above the ground (game px)
 uniform vec4 u_Persp;        // perspective camera: x distance D (game px, 0 off), y center x, z upward shift, w game height
 uniform vec4 u_PerspK;       // x height nearness kh, y depth nearness ky, z zoom
-uniform vec4 u_DOF;          // x max blur (game px), y in-focus depth (game px), z falloff (game px), w 1 = depth-of-field pass
+uniform vec4 u_DOF;          // x max blur (game px), y in-focus depth (game px), z falloff (game px), w 1 = depth-of-field pass, 2 = DLSS guides
 
 // see lighting.glsl
 vec2 orthoToPersp(vec2 s, float h)
@@ -71,11 +72,33 @@ float dofCoC(vec2 uv)
 	return u_DOF.x * smoothstep(u_DOF.y, u_DOF.y + u_DOF.z, d > 0.0 ? d : -1.25 * d);
 }
 
+// Where this pixel's content was last frame (uv): units by their own motion, the rest with the world scroll.
+vec2 historyUV(vec2 uv)
+{
+	vec2 m = texture(u_Motion, uv).xy;
+	vec2 shift = any(notEqual(m, vec2(0.0))) ? vec2(m.x, -m.y) : u_TAA.xy / u_TAAMotion.xy; // game px, y up
+	if (u_Persp.x > 0.0) { // under perspective the move is made in the flat layout, then seen through the camera
+		float h = texture(u_Height, uv).x;
+		vec2 gs = 1.0 / u_TAAMotion.xy;
+		return orthoToPersp(perspToOrtho(uv * gs, h) - shift, h) * u_TAAMotion.xy;
+	}
+	return uv - shift * u_TAAMotion.xy;
+}
+
 vec3 toYCoCg(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 toRGB(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
 
 void main()
 {
+	if (u_DOF.w > 1.5) { // DLSS guides, upright (top row first): depth 0 near .. 1 far, motion in render px to last frame (y down)
+		vec2 uv = vec2(v_TexCoord.x, 1.0 - v_TexCoord.y);
+		float h = texture(u_Height, uv).x;
+		vec2 gs = 1.0 / u_TAAMotion.xy;
+		float far = perspToOrtho(uv * gs, h).y - h - gs.y * 0.5; // flat layout, y up: > 0 farther than the player
+		FragColor = vec4(clamp(0.5 + 0.4 * far / gs.y, 0.001, 0.999), 0.0, 0.0, 1.0);
+		FragColor2 = vec4((historyUV(uv) - uv) * u_TAAMotion.zw * vec2(1.0, -1.0), 0.0, 1.0);
+		return;
+	}
 	if (u_DOF.w > 0.5) { // second pass: u_History holds the resolved frame; gather taps whose own blur reaches here
 		vec3 acc = texture(u_History, v_TexCoord).rgb;
 		float r = dofCoC(v_TexCoord), wsum = 1.0;
@@ -103,14 +126,7 @@ void main()
 	m1 /= 9.0;
 	vec3 sigma = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
 
-	vec2 m = texture(u_Motion, v_TexCoord).xy;
-	vec2 shift = any(notEqual(m, vec2(0.0))) ? vec2(m.x, -m.y) : u_TAA.xy / u_TAAMotion.xy; // game px, y up
-	vec2 huv = v_TexCoord - shift * u_TAAMotion.xy;
-	if (u_Persp.x > 0.0) { // under perspective the move is made in the flat layout, then seen through the camera
-		float h = texture(u_Height, v_TexCoord).x;
-		vec2 gs = 1.0 / u_TAAMotion.xy;
-		huv = orthoToPersp(perspToOrtho(v_TexCoord * gs, h) - shift, h) * u_TAAMotion.xy;
-	}
+	vec2 huv = historyUV(v_TexCoord);
 	if (u_TAA.w < 0.5 || any(lessThan(huv, vec2(0.0))) || any(greaterThan(huv, vec2(1.0)))) {
 		FragColor = vec4(toRGB(cur), 1.0);
 		return;

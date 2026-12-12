@@ -28,6 +28,8 @@ all off for a quick before/after.
   what it hits, and rain-soaked ground that reflects lights.
 - 🧼 **Cleaner image:** an edge-aware sprite filter that removes grit without blurring, temporal anti-aliasing against shimmer, and
   animation smoothing between game ticks.
+- 🟩 **NVIDIA DLSS (optional, off by default):** DLAA in place of TAA, and the unofficial DLSS 5 neural rendering on top. You bring
+  NVIDIA's DLLs yourself; see [NVIDIA DLSS](#nvidia-dlss-optional).
 - 🎚️ **Live settings (Ctrl+O → HD-2D tab):** every effect has its own switch and sliders, plus a master switch.
 
 ### Before & after
@@ -98,7 +100,9 @@ it parks every effect without losing your settings, for a quick comparison.
 | Parallax Depth | on/off, bump depth |
 | Depth of Field | on/off, blur, focus range |
 | Sprite Filter | on/off, strength, edge threshold, steering kernel or xBR |
+| Effects Resolution | top of the tab: the resolution the costly effects (traced shadows) are worked out at, 25-100% of the render size |
 | Temporal Anti-Aliasing | on/off, weight of each new frame |
+| NVIDIA DLSS | Off or DLAA; DLSS 5 (unofficial): detail and colour strength, highlight guard, style, model preset, intensity, local structure, local tone, model resolution |
 | Animation Smoothing | on/off |
 | Dynamic Lighting | intensity, reach, darkness, flicker calming, spell brightness |
 | Surface Relief | floors; walls and characters |
@@ -126,8 +130,29 @@ Some effects lean on others: **Parallax Depth** needs the perspective camera and
 **3D Depth** makes Light Shadows trace every shadowed light. Sun & Moon, Depth Occlusion, Reflections and Specular Highlights need
 3D Depth. With TAA on, traced shadows are smoothed over frames, so thin and fading shadows don't look dithered.
 
-**Performance tips:** the defaults render at internal scale 2. The heaviest parts are traced shadows (lower "shadowed lights"), Sun & Moon shadows, light shafts, reflections, ground mist and parallax depth. Turn those
+**Performance tips:** lower **Effects Resolution** first. The defaults render at internal scale 2. The heaviest parts are traced shadows (lower "shadowed lights"), Sun & Moon shadows, light shafts, reflections, ground mist and parallax depth. Turn those
 down first if your frame rate drops.
+
+## NVIDIA DLSS (optional)
+
+Off by default, and nothing DLSS-related runs until you turn it on. It needs an NVIDIA RTX GPU.
+
+- **DLAA** (NVIDIA DLSS at the render size) takes TAA's place for a cleaner, steadier image.
+- **DLSS 5 (unofficial)** runs NVIDIA's neural rendering model over the finished world: richer materials and light. It isn't
+  released or supported by NVIDIA for this use, and NVIDIA lists it for RTX 50 GPUs (it has been seen working on RTX 40 too). Expect
+  a few seconds' freeze when you turn it on or change Style, Preset, Intensity, Structure, Tone or Model resolution, while the model
+  is built.
+
+The game is 32-bit and DLSS is 64-bit only, so a small 64-bit helper, `d2rt.exe`, does the DLSS work on the same GPU and hands the
+picture back. It starts only when you turn DLSS on and quits with the game.
+
+**Setup**
+1. Copy `d2rt.exe` and `d2rt_nvngx.dll_forwarder.dll` from the release zip next to `glide3x.dll`.
+2. Put NVIDIA's `nvngx_dlss.dll` in the same folder. It isn't included here: take it from NVIDIA's
+   [DLSS repository](https://github.com/NVIDIA/DLSS) (`lib/Windows_x86_64/rel/`) or from a game that ships it.
+3. For DLSS 5, also put `nvngx_dlssnr.dll` there, from the DLSS 5 tool you use. It isn't included here either.
+4. In game: **Ctrl+O → HD-2D → NVIDIA DLSS**. The line under the settings says whether DLSS and DLSS 5 are running, or what's
+   missing. Problems are written to `d2rt.log` in the game folder.
 
 ## Known limitations
 
@@ -157,6 +182,10 @@ the finished world image before the HUD is drawn.
 To build it yourself: Visual Studio 2022, open `d2gl.sln`, build **Release | Win32**. After editing shaders, run
 `python tools/glsl2h.py glide lighting taa` to regenerate the embedded headers.
 
+DLSS runs in `d2rt/`, a separate 64-bit program (MIT) that the game talks to through shared memory and shared GPU images. To build
+it, get the [DLSS SDK](https://github.com/NVIDIA/DLSS), set `DLSS_SDK` to its folder and run `d2rt\build.bat` from a normal command
+prompt (it finds Visual Studio itself).
+
 ## Credits & legal
 
 - HD-2D renderer by [flamacore](https://github.com/flamacore).
@@ -168,6 +197,9 @@ To build it yourself: Visual Studio 2022, open `d2gl.sln`, build **Release | Win
 - **SGD2FreeRes** (Mir Drualga), **D2DX** motion prediction (Bolrog), libretro slang shaders (RetroArch), GLEW, GLM, FXAA (Timothy
   Lottes), Dear ImGui (Omar Cornut), stb (Sean Barrett), MurmurHash3 (Austin Appleby), MSDF Atlas Generator (Chlumsky), Shader
   Minifier (laurentlb), SPIRV-Cross and glslang (Khronos), Detours (Microsoft).
+- **NVIDIA DLSS:** `d2rt.exe` uses the NVIDIA DLSS / NGX SDK. NVIDIA, DLSS and RTX are trademarks of NVIDIA Corporation; NVIDIA's
+  DLLs are not distributed here. The DLSS 5 hookup follows the community integration of the DLSS 5 model, which loads only for
+  callers named like `nvngx.dll` (hence the forwarder DLL).
 - The Diablo II modding community (The Phrozen Keep) and everyone who shares their mods and source code.
 
 This project is not affiliated with or endorsed by Blizzard Entertainment or the Median XL team. _Diablo II_ is a trademark of

@@ -25,6 +25,7 @@
 #include "modules/mini_map.h"
 #include "modules/motion_prediction.h"
 #include "win32.h"
+#include "graphic/rt_bridge.h"
 
 namespace d2gl::option {
 
@@ -358,6 +359,8 @@ void Menu::draw()
 				saveBool("Graphic", "hd2d", App.hd2d);
 			}
 			ImGui::BeginDisabled(!App.hd2d);
+			drawSlider_m(int, "Effects Resolution (%)", App.fx_scale, "%d", "Resolution the costly effects (3D light shadows, ray tracing) are worked out at, in % of the render size. Lower is faster and softer.", fx_scale)
+				saveInt("Graphic", "fx_scale", App.fx_scale.value);
 			childBegin("##hd1", true);
 				drawLabel("Image", m_colors[Color::Orange]);
 				if (ImGui::CollapsingHeader("Perspective Camera##hdr")) {
@@ -433,6 +436,35 @@ void Menu::draw()
 						drawDescription("Weight of each new frame (lower = smoother, more trailing).", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
+				if (ImGui::CollapsingHeader("NVIDIA DLSS##hdr")) {
+					drawCombo_m("DLSS", App.dlss.mode, "Anti-aliasing by NVIDIA DLSS in TAA's place (DLAA: at the render size). Needs an RTX GPU, d2rt.exe and NVIDIA's nvngx_dlss.dll in the game folder.", false, 17, dlss_mode)
+						saveInt("Graphic", "dlss", App.dlss.mode.selected);
+					drawCheckbox_m("DLSS 5 (unofficial)", App.dlss.nr, "NVIDIA's neural rendering model over the finished world. Not supported by NVIDIA; RTX 50 officially. Needs nvngx_dlssnr.dll in the game folder.", dlss5)
+						saveBool("Graphic", "dlss5", App.dlss.nr);
+					if (DLSSON())
+						drawDescription(rtbridge::status(), m_colors[Color::Gray], 12);
+					ImGui::BeginDisabled(!App.dlss.nr);
+						drawSlider_m(float, "Detail strength", App.dlss.nr_strength, "%.2f", "", dlss5_strength)
+							saveFloat("Graphic", "dlss5_strength", App.dlss.nr_strength.value);
+						drawSlider_m(float, "Colour strength", App.dlss.nr_colour, "%.2f", "", dlss5_colour)
+							saveFloat("Graphic", "dlss5_colour", App.dlss.nr_colour.value);
+						drawSlider_m(float, "Highlight guard", App.dlss.nr_guard, "%.2f", "", dlss5_guard)
+							saveFloat("Graphic", "dlss5_guard", App.dlss.nr_guard.value);
+						drawCombo_m("Style", App.dlss.nr_style, "", false, 17, dlss5_style)
+							saveInt("Graphic", "dlss5_style", App.dlss.nr_style.selected);
+						drawCombo_m("Model preset", App.dlss.nr_preset, "", false, 17, dlss5_preset)
+							saveInt("Graphic", "dlss5_preset", App.dlss.nr_preset.selected);
+						drawSlider_m(float, "Intensity", App.dlss.nr_intensity, "%.2f", "", dlss5_intensity)
+							saveFloat("Graphic", "dlss5_intensity", App.dlss.nr_intensity.value);
+						drawSlider_m(float, "Local structure", App.dlss.nr_structure, "%.2f", "", dlss5_structure)
+							saveFloat("Graphic", "dlss5_structure", App.dlss.nr_structure.value);
+						drawSlider_m(float, "Local tone", App.dlss.nr_tone, "%.2f", "", dlss5_tone)
+							saveFloat("Graphic", "dlss5_tone", App.dlss.nr_tone.value);
+						drawSlider_m(int, "Model resolution (%)", App.dlss.nr_scale, "%d", "", dlss5_scale)
+							saveInt("Graphic", "dlss5_scale", App.dlss.nr_scale.value);
+						drawDescription("Style, preset, intensity, structure, tone and resolution rebuild the model (a short hitch).", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
 				if (ImGui::CollapsingHeader("Animation Smoothing##hdr")) {
 					drawCheckbox_m("Animation Smoothing", App.anim_interp.active, "Blend unit animation frames into each other between game ticks.", anim_interp)
 						saveBool("Graphic", "anim_interp", App.anim_interp.active);
@@ -498,7 +530,7 @@ void Menu::draw()
 						drawSlider_m(float, "", App.shadows.reach, "%.2f", "", shadows_reach)
 							saveFloat("Graphic", "shadows_reach", App.shadows.reach.value);
 						drawDescription("How far from a light shadows show, in light radii.", m_colors[Color::Gray], 12);
-						drawCheckbox_m("Hide D2 Shadows", App.shadows.hide_d2, "Turn off the game's own skewed sprite shadows.", shadows_hide_d2)
+						drawCheckbox_m("Hide D2 Shadows", App.shadows.hide_d2, "Turn off the game's own shadows (skewed sprite shadows and the baked shadows of trees and buildings).", shadows_hide_d2)
 							saveBool("Graphic", "shadows_hide_d2", App.shadows.hide_d2);
 						drawSlider_m(float, "", App.shadows.contact, "%.2f", "", shadows_contact)
 							saveFloat("Graphic", "shadows_contact", App.shadows.contact.value);

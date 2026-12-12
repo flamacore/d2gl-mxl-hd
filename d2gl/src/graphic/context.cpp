@@ -18,6 +18,7 @@
 
 #include "pch.h"
 #include "context.h"
+#include "rt_bridge.h"
 #include "d2/common.h"
 #include "helpers.h"
 #include "modules/hd_cursor.h"
@@ -33,6 +34,13 @@
 #include <imgui/imgui_impl_win32.h>
 
 namespace d2gl {
+
+// Size of the effects buffers: App.fx_scale % of the render size, never under half the game size.
+static glm::uvec2 fxSize(glm::uvec2 game_size)
+{
+	return glm::uvec2(glm::vec2(game_size) * std::max(0.5f, RENDERSCALE() * App.fx_scale.value / 100.0f));
+}
+
 
 bool automapenabled;
 
@@ -460,6 +468,7 @@ void Context::renderThread(void* context)
 
 		// TAA: the world of this frame is drawn shifted by a sub-pixel Halton (2, 3) offset, 8 per cycle
 		static uint32_t frame_no = 0, taa_frame = 0;
+		static glm::vec2 jitter_px = { 0.0f, 0.0f }; // render px the world moved this frame (DLSS)
 		frame_no++;
 		bool taa_now = false;
 		for (uint32_t i = 0; i < cmd->m_count; i++)
@@ -486,7 +495,8 @@ void Context::renderThread(void* context)
 			auto halton = [](uint32_t i, uint32_t b) { float f = 1.0f, r = 0.0f; for (; i; i /= b) { f /= (float)b; r += f * (float)(i % b); } return r; };
 			const uint32_t k = frame_no % 8 + 1;
 			const glm::vec2 rs = glm::vec2(cmd->m_game_size * RENDERSCALE());
-			ctx->setJitter(taa_now ? glm::vec2(halton(k, 2) - 0.5f, halton(k, 3) - 0.5f) * 2.0f / rs : glm::vec2(0.0f));
+			jitter_px = taa_now ? glm::vec2(halton(k, 2) - 0.5f, halton(k, 3) - 0.5f) : glm::vec2(0.0f);
+			ctx->setJitter(jitter_px * 2.0f / rs);
 			const glm::vec2 gs = glm::vec2(cmd->m_game_size);
 			const PerspCam cam = perspCamera(gs);
 			ctx->setPersp(cam.p, cam.k, cmd->m_player.z > 0.0f ? glm::vec4(cmd->m_player.x, cmd->m_player.y, 1.0f, 0.0f) : glm::vec4(0.0f));
@@ -659,7 +669,7 @@ void Context::renderThread(void* context)
 						ctx->bindFrameBuffer(ctx->m_shadow_framebuffer, false);
 						FrameBuffer::setDrawBuffers(3);
 						ctx->m_shadow_framebuffer->bind(true); // clears the masks
-						ctx->setViewport(cmd->m_game_size);
+						ctx->setViewport(ctx->m_shadow_size);
 						ctx->bindPipeline(ctx->m_game_pipeline, 0);
 						const Vertex* cv = ctx->m_vertices.data[frame_index].data() + command->draw.start;
 						const uint32_t cn = command->draw.count / 6 * 4;
@@ -770,7 +780,7 @@ void Context::renderThread(void* context)
 					const float rad = 0.0174533f;
 					const float az = App.sun.direction.value * rad, el = App.sun.elevation.value * rad;
 					const bool d3 = App.depth.active;
-					ctx->m_lighting_pipeline->setUniform1f("u_Frame", App.taa.active ? (float)(frame_no % 64) : 0.0f);
+					ctx->m_lighting_pipeline->setUniform1f("u_Frame", TEMPORAL() ? (float)(frame_no % 64) : 0.0f);
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Bloom", { App.glow.active ? App.glow.strength.value : 0.0f, App.glow.radius.value, App.glow.active ? App.glow.halos.value : 0.0f, log2f((float)RENDERSCALE()) });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Sun", { cosf(az) * cosf(el), sinf(el), sinf(az) * cosf(el), App.sun.active && d3 ? App.sun.strength.value * ctx->m_outdoor : 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Sun2", { App.sun.clouds.value, 0.0f, 0.0f, 0.0f });
@@ -791,6 +801,25 @@ void Context::renderThread(void* context)
 						ctx->m_lighting_pipeline->setUniformVec4fv("u_LightColor", pl.u_color, pl.count);
 						ctx->m_lighting_pipeline->setUniformVec4fv("u_LightHeight", pl.u_height, pl.count);
 					}
+					// 3D shadows are soft: traced once into the shadow masks at the effects resolution (each costs ~100 height
+					// reads per light), and the full-size pass below reads them back.
+					const bool trace_pass = traced && App.shadows.active && pl.shadowed > 0;
+					if (trace_pass) {
+						if (ctx->m_shadow_size != fxSize(cmd->m_game_size)) { // effects resolution changed in the menu
+							ctx->createShadowBuffer(cmd->m_game_size);
+							ctx->bindFrameBuffer(ctx->m_game_framebuffer, false); // re-binds the lighting pass's own target below
+						}
+						ctx->bindFrameBuffer(ctx->m_shadow_framebuffer, false);
+						FrameBuffer::setDrawBuffers(3);
+						ctx->setViewport(ctx->m_shadow_size);
+						ctx->m_lighting_pipeline->setUniformVec4f("u_Trace", { 1.0f, glm::vec2(ctx->m_shadow_size) / gs, 0.0f });
+						ctx->drawQuad();
+						ctx->m_lighting_pipeline->setUniformVec4f("u_Trace", { 0.0f, 0.0f, 0.0f, 1.0f });
+						ctx->bindFrameBuffer(ctx->m_game_framebuffer, false);
+						FrameBuffer::setDrawBuffer(0);
+						ctx->setViewport(cmd->m_game_size * RENDERSCALE());
+					} else
+						ctx->m_lighting_pipeline->setUniformVec4f("u_Trace", glm::vec4(0.0f));
 					ctx->drawQuad();
 					ctx->bindPipeline(ctx->m_game_pipeline, command->index);
 					FrameBuffer::setDrawBuffers(ctx->m_game_framebuffer->getAttachmentCount());
@@ -804,12 +833,22 @@ void Context::renderThread(void* context)
 					ctx->bindFrameBuffer(ctx->m_taa_framebuffer, false);
 					ctx->bindPipeline(ctx->m_taa_pipeline);
 					ctx->m_taa_pipeline->setUniformVec4f("u_TAA", { cmd->m_light_shift.x / gs.x, -cmd->m_light_shift.y / gs.y, App.taa.blend.value, valid ? 1.0f : 0.0f });
-					ctx->m_taa_pipeline->setUniformVec4f("u_TAAMotion", { 1.0f / gs.x, 1.0f / gs.y, 0.0f, 0.0f });
+					ctx->m_taa_pipeline->setUniformVec4f("u_TAAMotion", { 1.0f / gs.x, 1.0f / gs.y, (float)rs.x, (float)rs.y });
 					const PerspCam cam = perspCamera(gs);
 					ctx->m_taa_pipeline->setUniformVec4f("u_Persp", cam.p);
 					ctx->m_taa_pipeline->setUniformVec4f("u_PerspK", cam.k);
 					ctx->m_taa_pipeline->setUniformVec4f("u_DOF", glm::vec4(0.0f));
-					ctx->drawQuad();
+					bool dlss = false;
+					if (DLSSON()) { // NVIDIA DLSS resolves the frame instead of TAA (64-bit helper, see rt_bridge.h)
+						dlss = rtbridge::process(glm::uvec2(rs), ctx->m_game_framebuffer->getId(), ctx->m_taa_framebuffer->getId(), [&] {
+							ctx->m_taa_pipeline->setUniformVec4f("u_DOF", { 0.0f, 0.0f, 0.0f, 2.0f }); // guides pass
+							ctx->drawQuad();
+							ctx->m_taa_pipeline->setUniformVec4f("u_DOF", glm::vec4(0.0f));
+						}, jitter_px, !valid);
+						glBindFramebuffer(GL_FRAMEBUFFER, ctx->m_taa_framebuffer->getId()); // what FrameBuffer's cache believes
+					}
+					if (!dlss)
+						ctx->drawQuad();
 					ctx->m_taa_history->fillFromBuffer(ctx->m_taa_framebuffer);
 					// the result replaces the game image; FrameBuffer's binding cache still holds the TAA framebuffer
 					glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ctx->m_game_framebuffer->getId());
@@ -945,6 +984,19 @@ void Context::renderThread(void* context)
 		ReleaseSemaphore(ctx->m_semaphore_gpu[i], 1, NULL);
 }
 
+void Context::createShadowBuffer(glm::uvec2 game_size)
+{
+	FrameBufferCreateInfo shadow_framebuffer_ci;
+	m_shadow_size = fxSize(game_size);
+	shadow_framebuffer_ci.size = m_shadow_size;
+	shadow_framebuffer_ci.attachments = {
+		{ TEXTURE_SLOT_SHADOW, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_RGBA8, GL_RGBA } },
+		{ TEXTURE_SLOT_SHADOW2, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_RGBA8, GL_RGBA } },
+		{ TEXTURE_SLOT_SHADOW3, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_RGBA8, GL_RGBA } },
+	};
+	m_shadow_framebuffer = Context::createFrameBuffer(shadow_framebuffer_ci);
+}
+
 void Context::onResize(glm::uvec2 w_size, glm::uvec2 g_size, uint32_t bpp)
 {
 	static glm::uvec2 game_size = { 0, 0 };
@@ -999,14 +1051,7 @@ void Context::onResize(glm::uvec2 w_size, glm::uvec2 g_size, uint32_t bpp)
 			bloom_texture_ci.filter = { GL_LINEAR, GL_LINEAR };
 			m_bloom_texture = Context::createTexture(bloom_texture_ci);
 
-			FrameBufferCreateInfo shadow_framebuffer_ci;
-			shadow_framebuffer_ci.size = game_size;
-			shadow_framebuffer_ci.attachments = {
-				{ TEXTURE_SLOT_SHADOW, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_RGBA8, GL_RGBA } },
-				{ TEXTURE_SLOT_SHADOW2, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_RGBA8, GL_RGBA } },
-				{ TEXTURE_SLOT_SHADOW3, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_RGBA8, GL_RGBA } },
-			};
-			m_shadow_framebuffer = Context::createFrameBuffer(shadow_framebuffer_ci);
+			createShadowBuffer(game_size);
 
 			TextureCreateInfo prefx_texture_ci;
 			prefx_texture_ci.size = game_size * RENDERSCALE();
@@ -1127,7 +1172,7 @@ void Context::onStageChange()
 			}
 
 			const bool world = ISGLIDE3X() && App.game.screen == GameScreen::InGame && *d2::screen_shift != SCREENPANEL_BOTH;
-			if (world && (App.lighting.active || App.taa.active)) {
+			if (world && (App.lighting.active || TEMPORAL())) {
 				flushVertices();
 				glm::ivec2 shift = { 0, 0 };
 				const bool valid = modules::MotionPrediction::Instance().worldScreenDelta(shift);
@@ -1145,7 +1190,7 @@ void Context::onStageChange()
 				m_vertices.start += casters;
 				m_casters.clear();
 			}
-			if (world && App.taa.active)
+			if (world && TEMPORAL())
 				m_command_buffer[m_frame_index].pushCommand(CommandType::TAA, m_current_blend_index);
 
 			if (ISGLIDE3X() && (App.bloom.active || App.lut.selected) && *d2::screen_shift != SCREENPANEL_BOTH) {
@@ -1429,7 +1474,7 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 		m_player_foot = glm::vec2(App.game.draw_anchor - offset);
 		m_player_seen = true;
 	}
-	if (App.game.anchor_valid && App.taa.active && App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World) {
+	if (App.game.anchor_valid && TEMPORAL() && App.game.screen == GameScreen::InGame && App.game.draw_stage == DrawStage::World) {
 		const glm::vec2 m = glm::clamp(glm::round(App.game.draw_motion * 16.0f), -32000.0f, 32000.0f);
 		m_vertices.ptr->motion = { (int16_t)m.x, (int16_t)m.y };
 	}

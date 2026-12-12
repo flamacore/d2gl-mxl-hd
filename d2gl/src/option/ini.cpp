@@ -198,6 +198,8 @@ void saveIni()
 		"sprite_filter_steer=%s\n\n"
 		"; hd2d: master switch of the HD-2D tab (false parks all of it, settings kept).\n"
 		"hd2d=%s\n"
+		"; fx_scale: resolution of the costly effects (3D light shadows, ray tracing), 25-100 %% of the render size.\n"
+		"fx_scale=%d\n"
 		"; persp: perspective camera over the world; persp_strength: 0.05-0.35 (1000 / camera distance in game px);\n"
 		"; persp_tilt: -0.9-0.9 (+ more top-down); persp_zoom: 0.9-1.4 (1 = flat game scale at the player).\n"
 		"persp=%s\n"
@@ -214,7 +216,22 @@ void saveIni()
 		"dof_blur=%.3f\n"
 		"dof_focus=%.3f\n"
 		"taa=%s\n"
-		"taa_blend=%.3f\n\n"
+		"taa_blend=%.3f\n"
+		"; dlss: NVIDIA DLSS in TAA's place: 0 off, 1 DLAA. Needs d2rt.exe and NVIDIA's nvngx_dlss.dll in the game folder.\n"
+		"dlss=%d\n"
+		"; dlss5: unofficial DLSS 5 neural rendering on top (NVIDIA's nvngx_dlssnr.dll in the game folder; RTX 50 officially).\n"
+		"; dlss5_strength: 0-2, dlss5_colour: 0-1, dlss5_guard: 1-8, dlss5_style: 0-2, dlss5_preset: 0-3,\n"
+		"; dlss5_intensity/structure/tone: 0-2, dlss5_scale: 50-100 (%% of the render size the model works at).\n"
+		"dlss5=%s\n"
+		"dlss5_strength=%.3f\n"
+		"dlss5_colour=%.3f\n"
+		"dlss5_guard=%.3f\n"
+		"dlss5_style=%d\n"
+		"dlss5_preset=%d\n"
+		"dlss5_intensity=%.3f\n"
+		"dlss5_structure=%.3f\n"
+		"dlss5_tone=%.3f\n"
+		"dlss5_scale=%d\n\n"
 		"; Dynamic lighting: glowing effects (spells, fire, auras) light the scene (glide only).\n"
 		"; radius: -2 (tight) to 2 (wide).\n"
 		"lighting=%s\n"
@@ -357,6 +374,7 @@ void saveIni()
 		App.sprite_filter.sigma.value,
 		boolString(App.sprite_filter.steer),
 		boolString(App.hd2d),
+		App.fx_scale.value,
 		boolString(App.persp.active),
 		App.persp.strength.value,
 		App.persp.tilt.value,
@@ -369,6 +387,17 @@ void saveIni()
 		App.dof.focus.value,
 		boolString(App.taa.active),
 		App.taa.blend.value,
+		App.dlss.mode.selected,
+		boolString(App.dlss.nr),
+		App.dlss.nr_strength.value,
+		App.dlss.nr_colour.value,
+		App.dlss.nr_guard.value,
+		App.dlss.nr_style.selected,
+		App.dlss.nr_preset.selected,
+		App.dlss.nr_intensity.value,
+		App.dlss.nr_structure.value,
+		App.dlss.nr_tone.value,
+		App.dlss.nr_scale.value,
 		boolString(App.lighting.active),
 		App.lighting.intensity.value,
 		App.lighting.radius.value,
@@ -561,6 +590,7 @@ void loadIni()
 		App.sprite_filter.steer = getBool("Graphic", "sprite_filter_steer", App.sprite_filter.steer);
 		App.taa.active = getBool("Graphic", "taa", App.taa.active);
 		App.hd2d = getBool("Graphic", "hd2d", App.hd2d);
+		App.fx_scale.value = getInt("Graphic", "fx_scale", App.fx_scale.value, App.fx_scale.min, App.fx_scale.max);
 		App.persp.active = getBool("Graphic", "persp", App.persp.active);
 		App.persp.strength.value = getFloat("Graphic", "persp_strength", App.persp.strength);
 		App.persp.tilt.value = getFloat("Graphic", "persp_tilt", App.persp.tilt);
@@ -572,6 +602,17 @@ void loadIni()
 		App.dof.blur.value = getFloat("Graphic", "dof_blur", App.dof.blur);
 		App.dof.focus.value = getFloat("Graphic", "dof_focus", App.dof.focus);
 		App.taa.blend.value = getFloat("Graphic", "taa_blend", App.taa.blend);
+		App.dlss.mode.selected = getInt("Graphic", "dlss", App.dlss.mode.selected, 0, 1);
+		App.dlss.nr = getBool("Graphic", "dlss5", App.dlss.nr);
+		App.dlss.nr_strength.value = getFloat("Graphic", "dlss5_strength", App.dlss.nr_strength);
+		App.dlss.nr_colour.value = getFloat("Graphic", "dlss5_colour", App.dlss.nr_colour);
+		App.dlss.nr_guard.value = getFloat("Graphic", "dlss5_guard", App.dlss.nr_guard);
+		App.dlss.nr_style.selected = getInt("Graphic", "dlss5_style", App.dlss.nr_style.selected, 0, 2);
+		App.dlss.nr_preset.selected = getInt("Graphic", "dlss5_preset", App.dlss.nr_preset.selected, 0, 3);
+		App.dlss.nr_intensity.value = getFloat("Graphic", "dlss5_intensity", App.dlss.nr_intensity);
+		App.dlss.nr_structure.value = getFloat("Graphic", "dlss5_structure", App.dlss.nr_structure);
+		App.dlss.nr_tone.value = getFloat("Graphic", "dlss5_tone", App.dlss.nr_tone);
+		App.dlss.nr_scale.value = getInt("Graphic", "dlss5_scale", App.dlss.nr_scale.value, App.dlss.nr_scale.min, App.dlss.nr_scale.max);
 
 		App.lighting.active = getBool("Graphic", "lighting", App.lighting.active);
 		App.lighting.intensity.value = getFloat("Graphic", "lighting_intensity", App.lighting.intensity);

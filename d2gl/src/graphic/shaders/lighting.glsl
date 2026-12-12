@@ -23,6 +23,8 @@ void main()
 #elif FRAGMENT
 
 layout(location = 0) out vec4 FragColor;
+layout(location = 1) out vec4 FragColor2; // trace pass: lights 4..7
+layout(location = 2) out vec4 FragColor3; // trace pass: lights 8..11
 
 uniform sampler2D u_SceneTexture;
 uniform sampler2D u_AlbedoTexture;
@@ -65,6 +67,7 @@ uniform vec4 u_Tint;                // rgb: air color of the act (mist and haze)
 uniform vec4 u_Round;               // rounded characters: x strength (0 off), y reach (game px)
 uniform vec4 u_Shafts;              // light shafts: x air density (0 off), y sun shafts (0..1)
 uniform vec4 u_Particles;           // floating particles: x density (0 off), y brightness, z fireflies (0..1, outdoors at night)
+uniform vec4 u_Trace;               // x: 1 = trace pass (3D shadows of the shadowed lights into the masks), yz: mask px per game px
 uniform vec4 u_Water;               // x: water strength (0 off), y: ripple size (game px), z: ripple speed
 
 in vec2 v_TexCoord;
@@ -234,6 +237,26 @@ void main()
 {
 	vec2 pp = v_TexCoord * u_GameSize.xy;
 	vec4 hk = textureLod(u_HeightTexture, v_TexCoord, 0.0);
+	if (u_Trace.x > 0.0) {
+		vec2 tpx = 1.0 / u_GameSize.xy;
+		vec3 TP = worldPos(perspToOrtho(pp, hk.x), hk.x);
+		vec2 twq = floor(gl_FragCoord.xy - floor(u_Origin.xy * u_Trace.yz + 0.5));
+		float tj = fract(52.9829189 * fract(dot(twq, vec2(0.06711056, 0.00583715))) + u_Frame * 0.618034);
+		float o[12];
+		for (int i = 0; i < 12; i++) {
+			o[i] = 0.0;
+			if (i < int(u_Depth.w)) {
+				vec3 L3 = worldPos(u_LightPos[i].xy, u_LightHeight[i].x);
+				vec3 V = L3 - TP;
+				if ((V.x * V.x + 0.64 * V.z * V.z + 0.1 * V.y * V.y) / (u_LightPos[i].z * u_LightPos[i].z) < u_Depth2.y)
+					o[i] = traceShadow(TP, L3, tj, tpx, u_Depth2.x);
+			}
+		}
+		FragColor = vec4(o[0], o[1], o[2], o[3]);
+		FragColor2 = vec4(o[4], o[5], o[6], o[7]);
+		FragColor3 = vec4(o[8], o[9], o[10], o[11]);
+		return;
+	}
 	vec2 tc = pomCoord(pp); // texture reads of the surface go through the parallax
 	vec3 scene = texture(u_SceneTexture, tc).rgb;
 	vec3 albedo = texture(u_AlbedoTexture, tc).rgb;
@@ -250,6 +273,12 @@ void main()
 	vec4 occ = min(texture(u_ShadowTexture, uvo), 1.0) * occ_w;
 	vec4 occ2 = min(texture(u_ShadowTexture2, uvo), 1.0) * occ_w;
 	vec4 occ3 = min(texture(u_ShadowTexture3, uvo), 1.0) * occ_w;
+	vec4 tr[3]; // traced 3D shadows (trace pass), read where this pixel is on screen
+	if (u_Depth.y > 0.0) {
+		tr[0] = texture(u_ShadowTexture, v_TexCoord);
+		tr[1] = texture(u_ShadowTexture2, v_TexCoord);
+		tr[2] = texture(u_ShadowTexture3, v_TexCoord);
+	}
 	float receiver = step(0.75, surface); // floors: blob shadows, contact shading
 	vec2 px = 1.0 / u_GameSize.xy;
 	float h0 = dot(albedo, vec3(0.3, 0.59, 0.11));
@@ -394,8 +423,8 @@ void main()
 			else
 				shade = clamp(0.45 + 0.55 * dot(N, ldir), 0.0, 1.0) * 1.35; // walls: the facing side brightest, grazing still lit
 			o = 0.0;
-			if (u_Depth.y > 0.0 && i < int(u_Depth.w) && x < u_Depth2.y) // sticky shadow slots, faded in and out
-				o = traceShadow(P, L3, jitter, px, u_Depth2.x) * u_Depth.y * u_LightColor[i].w; // out to reach x radius: also dims the game's own light
+			if (u_Depth.y > 0.0 && i < min(int(u_Depth.w), 12) && x < u_Depth2.y) // sticky shadow slots, faded in and out
+				o = tr[i / 4][i % 4] * u_Depth.y * u_LightColor[i].w; // out to reach x radius: also dims the game's own light
 			if (u_SSR.z > 0.0) { // specular: Blinn-Phong on the bumped normal, the view toward the camera
 				vec3 hv = normalize(ldir + vec3(0.0, 0.4472, -0.8944));
 				spec += u_LightColor[i].rgb * f * (1.0 - o) * pow(max(dot(N, hv), 0.0), u_SSR.w);

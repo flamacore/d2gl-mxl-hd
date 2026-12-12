@@ -256,7 +256,7 @@ static glm::vec2 unitMotion(glm::ivec2 pos)
 		bool valid = false;
 	};
 	static std::unordered_map<const void*, Track> tracks;
-	if (!App.taa.active || !currently_drawing_unit || App.game.draw_stage != DrawStage::World || App.game.screen != GameScreen::InGame)
+	if (!TEMPORAL() || !currently_drawing_unit || App.game.draw_stage != DrawStage::World || App.game.screen != GameScreen::InGame)
 		return { 0.0f, 0.0f };
 	const uint32_t f = App.context->getFrameCount();
 	if (tracks.size() > 4096)
@@ -394,10 +394,16 @@ void __stdcall drawImageFastHooked(CellContext* cell, int x, int y, uint8_t pale
 	drawImageFast(cell, pos.x, pos.y, palette_index);
 }
 
+// The game's own shadows give way to the light shadows (hide_d2).
+static bool hideD2Shadows()
+{
+	return ISGLIDE3X() && App.hd2d && App.lighting.active && App.shadows.active && App.shadows.hide_d2 && App.game.screen == GameScreen::InGame;
+}
+
 void __stdcall drawShadowHooked(CellContext* cell, int x, int y)
 {
 	const auto pos = modules::MotionPrediction::Instance().drawImage(x, y, D2DrawFn::Shadow);
-	if (ISGLIDE3X() && App.lighting.active && App.shadows.active && App.shadows.hide_d2 && App.game.screen == GameScreen::InGame)
+	if (hideD2Shadows())
 		return;
 	App.game.draw_class = 4;
 	drawShadow(cell, pos.x, pos.y);
@@ -488,6 +494,8 @@ bool __stdcall drawTransWallTileHooked(TileContext* tile, int x, int y, GFXLight
 
 bool __stdcall drawShadowTileHooked(TileContext* tile, int x, int y, int draw_mode, int screen_panels)
 {
+	if (hideD2Shadows()) // baked shadow tiles: trees, buildings
+		return true;
 	const auto offset = modules::MotionPrediction::Instance().getGlobalOffset(true);
 	App.game.draw_class = 4;
 	const bool ret = drawShadowTile(tile, x - offset.x, y - offset.y, draw_mode, screen_panels);

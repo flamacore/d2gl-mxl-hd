@@ -201,6 +201,7 @@ class Context {
 	void setPersp(glm::vec4 p, glm::vec4 k, glm::vec4 player);
 	PointLights m_point_lights;
 	std::unique_ptr<FrameBuffer> m_shadow_framebuffer;
+	glm::uvec2 m_shadow_size = { 0, 0 }; // effects resolution (App.fx_scale): 2D masks and traced shadows
 	std::vector<Vertex> m_casters; // world sprites that cast shadows this frame (color2 = packed foot point)
 	size_t m_wall_start = SIZE_MAX; // first caster of the wall tile being drawn
 
@@ -211,6 +212,7 @@ public:
 	static void renderThread(void* context);
 
 	void onResize(glm::uvec2 w_size, glm::uvec2 g_size, uint32_t bpp = 8);
+	void createShadowBuffer(glm::uvec2 game_size); // at the effects resolution (App.fx_scale)
 	void onShaderChange();
 	void onStageChange();
 	void setBlendState(uint32_t index);
