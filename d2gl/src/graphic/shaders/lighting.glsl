@@ -53,6 +53,14 @@ uniform vec4 u_Persp;               // perspective camera: x distance D (game px
 uniform vec4 u_PerspK;              // x height nearness kh, y depth nearness ky, z zoom
 uniform vec4 u_POM;                 // parallax occlusion: x bump depth (game px, 0 off)
 uniform vec4 u_Fog;                 // ground mist: x density (0 off), y layer height (game px), z time (s), w start (0 center, 1 far edge)
+uniform float u_Frame;              // noise offset per frame while TAA is on (it averages the noise out), else 0
+uniform vec4 u_Bloom;               // x: light bloom strength (0 off), y: radius (extra mips), z: halos in the mist, w: mip of one game px
+uniform vec4 u_Sun;                 // xyz: world direction toward the sun/moon, w: strength (0 off or indoors)
+uniform vec4 u_Sun2;                // x: cloud shadows (0..1)
+uniform vec4 u_SSAO;                // depth ambient occlusion: x strength (0 off), y radius (game px)
+uniform vec4 u_SSR;                 // x: reflection strength (0 off), y: dry floor gloss, z: specular strength (0 off), w: shininess
+uniform vec4 u_Haze;                // x: distance haze strength (0 off), y: start (0 bottom of the screen, 1 top)
+uniform vec4 u_Rim;                 // x: rim light strength on characters (0 off), y: width (game px)
 
 in vec2 v_TexCoord;
 
@@ -141,10 +149,10 @@ vec2 pomCoord(vec2 pp)
 
 // Is ray point Q hidden behind a card or wall drawn in front of it (nearer the camera, by less than its thickness)?
 // Alpha-exact: only drawn pixels are in the height buffer.
-float occludedAt(vec3 Q, vec2 px)
+float occludedAt(vec3 Q, vec2 px, out vec2 uv)
 {
 	vec2 sp = orthoToPersp(vec2(Q.x, Q.y + Q.z * 0.5), Q.y); // where Q shows on screen
-	vec2 uv = sp * px;
+	uv = sp * px;
 	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
 		return 0.0;
 	vec4 hb = textureLod(u_HeightTexture, uv, 0.0);
@@ -160,7 +168,7 @@ float occludedAt(vec3 Q, vec2 px)
 // Shadow ray from P to the light, as a cone toward the light's disk (light size): three rays side by side, the outer
 // two widening toward the light, give a soft penumbra that grows with the distance to the caster; per-pixel jitter
 // smooths its steps.
-float traceShadow(vec3 P, vec3 L3, float jitter, vec2 px)
+float traceShadow(vec3 P, vec3 L3, float jitter, vec2 px, float size)
 {
 	vec3 D = L3 - P;
 	float len = length(D);
@@ -168,12 +176,13 @@ float traceShadow(vec3 P, vec3 L3, float jitter, vec2 px)
 	side = dot(side, side) > 1e-4 ? normalize(side) : vec3(1.0, 0.0, 0.0);
 	float occ = 0.0;
 	const int STEPS = 12;
+	vec2 uv;
 	for (int k = 0; k < STEPS; k++) {
 		float t = (float(k) + jitter) / float(STEPS);
 		float u = mix(3.0 / len, 0.94, t * t); // denser near the receiver: crisp contact
 		vec3 Q = P + D * u;
-		vec3 w = side * (u_Depth2.x * u * (0.6 + 0.8 * jitter));
-		float o = (occludedAt(Q, px) + occludedAt(Q + w, px) + occludedAt(Q - w, px)) / 3.0;
+		vec3 w = side * (size * u * (0.6 + 0.8 * jitter));
+		float o = (occludedAt(Q, px, uv) + occludedAt(Q + w, px, uv) + occludedAt(Q - w, px, uv)) / 3.0;
 		occ = max(occ, o);
 		if (occ > 0.99)
 			break;
@@ -302,9 +311,10 @@ void main()
 	bool obj_relief = relief > 0.0 && surface < 0.75;
 	float bump_sum = 0.0, bump_w = 0.0;
 	// Per-pixel noise for the shadow rays, anchored to the world: it scrolls with the ground instead of crawling over it.
+	// With TAA on it also steps every frame (golden ratio), so TAA averages it: no dither on thin or fading shadows.
 	vec2 rs = vec2(textureSize(u_HeightTexture, 0)) * px; // render px per game px
 	vec2 wq = floor(gl_FragCoord.xy - floor(u_Origin.xy * rs + 0.5));
-	float jitter = fract(52.9829189 * fract(dot(wq, vec2(0.06711056, 0.00583715))));
+	float jitter = fract(52.9829189 * fract(dot(wq, vec2(0.06711056, 0.00583715))) + u_Frame * 0.618034);
 	// Depth: ground depth of the pixel's foot relative to the screen center (0) and top edge (1).
 	float far = clamp((P.z - u_GameSize.y) / u_GameSize.y, 0.0, 1.0);
 	if (u_DepthDebug != 0) {
@@ -320,6 +330,7 @@ void main()
 	if (u_Wet.x > 0.0 && receiver > 0.5)
 		wet = u_Wet.x * clamp(0.45 + (dot(around, vec3(0.3, 0.59, 0.11)) - h0) * 6.0, 0.0, 1.0);
 	vec3 refl = vec3(0.0);
+	vec3 spec = vec3(0.0);
 
 	vec3 sum = vec3(0.0);
 	vec3 bounce = vec3(0.0);
@@ -350,7 +361,11 @@ void main()
 				shade = clamp(0.45 + 0.55 * dot(N, ldir), 0.0, 1.0) * 1.35; // walls: the facing side brightest, grazing still lit
 			o = 0.0;
 			if (u_Depth.y > 0.0 && i < int(u_Depth.w) && x < u_Depth2.y) // sticky shadow slots, faded in and out
-				o = traceShadow(P, L3, jitter, px) * u_Depth.y * u_LightColor[i].w; // out to reach x radius: also dims the game's own light
+				o = traceShadow(P, L3, jitter, px, u_Depth2.x) * u_Depth.y * u_LightColor[i].w; // out to reach x radius: also dims the game's own light
+			if (u_SSR.z > 0.0) { // specular: Blinn-Phong on the bumped normal, the view toward the camera
+				vec3 hv = normalize(ldir + vec3(0.0, 0.4472, -0.8944));
+				spec += u_LightColor[i].rgb * f * (1.0 - o) * pow(max(dot(N, hv), 0.0), u_SSR.w);
+			}
 		} else {
 			// Relief: slopes facing the light brighten, slopes facing away darken (flat ground unchanged).
 			// Light ~48 game px up; screen y on the ground covers twice the distance (isometric).
@@ -422,9 +437,71 @@ void main()
 	vec3 base = mix(dark, scene, emitter) * (1.0 - max(u_ShadowParams.y * blocked, contact * u_BlobStrength * receiver) * (1.0 - emitter));
 	if (obj_relief && bump_w > 0.0) // the game's own light comes from about the same lights: bumps shape it too
 		base *= clamp(1.0 + 2.0 * (bump_sum / bump_w) * min(bump_w * 4.0, 1.0), 0.5, 1.6);
+
+	// Sun/moon outdoors: a directional light. The game's own image already holds the daylight or moonlight, so the sun
+	// shapes it instead of adding to it: faces toward it brighter, faces away and its traced shadows darker, cloud
+	// shadows drifting over everything. ponytail: screen space, so casters off screen cast nothing.
+	if (u_Sun.w > 0.0 && u_Depth.x > 0.0) {
+		vec3 S = u_Sun.xyz;
+		float sh;
+		if (kind == 0)
+			sh = clamp(dot(N, S) / max(S.y, 0.2), 0.0, 2.0);
+		else if (kind == 1)
+			sh = clamp((0.55 + 0.45 * dot(N, S)) / 0.75, 0.0, 1.4);
+		else
+			sh = clamp(0.45 + 0.55 * dot(N, S), 0.0, 1.0) * 1.35;
+		float sunlit = 1.0 - traceShadow(P, P + S * 400.0, jitter, px, 6.0);
+		vec2 wo = vec2(P.x - u_Origin.x, P.z - 2.0 * u_Origin.y); // world anchored, like the mist
+		float cloud = smoothstep(0.4, 0.75, vnoise(vec3(wo.x / 420.0 + u_Fog.z * 0.015, 0.0, wo.y / 840.0 + u_Fog.z * 0.006)));
+		sunlit *= 1.0 - u_Sun2.x * cloud;
+		base *= mix(1.0, 0.45 + 0.75 * sh * sunlit, u_Sun.w * (1.0 - emitter));
+	}
+
+	// Depth ambient occlusion: how much of the hemisphere over the surface the height buffer's 3D points close off
+	// (8 taps on a spiral turned by the per-pixel noise). Catches what contact and cavity shading can't: characters
+	// against walls, between legs and gear, props in corners.
+	if (u_SSAO.x > 0.0 && u_Depth.x > 0.0 && surface > 0.1) {
+		float R = u_SSAO.y, sum_a = 0.0;
+		for (int k = 0; k < 8; k++) {
+			float a = (float(k) + jitter) * 2.3999632;
+			vec2 suv = v_TexCoord + vec2(cos(a), sin(a)) * (R * sqrt((float(k) + 0.5) / 8.0)) * px;
+			float sh = textureLod(u_HeightTexture, suv, 0.0).x;
+			vec3 v = worldPos(perspToOrtho(suv * u_GameSize.xy, sh), sh) - P;
+			float dist = length(v);
+			sum_a += max(dot(N0, v) / max(dist, 1e-3) - 0.2, 0.0) * (1.0 - smoothstep(R, 2.5 * R, dist));
+		}
+		ao = 1.0 - (1.0 - ao) * (1.0 - min(sum_a / 8.0 * 2.5, 1.0) * u_SSAO.x);
+	}
+
 	// wet ground: darker, but light pools keep more (sheen)
 	vec3 color = (base * (1.0 - wet * u_Wet.y) + lit * (1.0 - wet * u_Wet.y * 0.5)) * (1.0 - ao);
 	color += refl * wet * u_Wet.z * 1.5; // the water reflects the light itself, not the ground's color
+	if (u_SSR.z > 0.0) { // highlights: stronger on wet ground
+		float sm = max(spec.r, max(spec.g, spec.b));
+		color += spec / (1.0 + sm) * (u_SSR.z * u_Lighting.x * 0.6 * (0.35 + 1.65 * wet)) * (1.0 - ao) * (1.0 - emitter);
+	}
+
+	// Screen-space reflections on the floor: the view ray mirrored about the ground rises 1 for every 2 it goes deeper,
+	// straight up the screen; the first point that passes behind a wall or character drawn there is what the floor
+	// shows. Wet ground mirrors, dry ground has a faint sheen; ripples from the relief normal, faded with distance.
+	if (u_SSR.x > 0.0 && u_Depth.x > 0.0 && kind == 0 && receiver > 0.5) {
+		float gloss = max(wet, u_SSR.y);
+		vec3 R = vec3(n.x * 0.6, 1.0, 2.0 + n.y * 0.6);
+		const int STEPS = 16;
+		vec2 huv;
+		for (int k = 0; k < STEPS; k++) {
+			float t = 120.0 * pow((float(k) + jitter) / float(STEPS), 1.5) + 1.0;
+			if (occludedAt(P + R * t, px, huv) > 0.3) {
+				vec3 rc = textureLod(u_SceneTexture, huv, 0.0).rgb;
+				vec3 re = textureLod(u_EmissionTexture, huv, 0.0).rgb;
+				rc = mix(pow(rc, vec3(1.0 + d * 0.8)) * (1.0 - min(d * 0.4, 0.85)), rc, smoothstep(0.1, 0.5, max(re.r, max(re.g, re.b)))); // as dark as drawn
+				vec2 edge = min(huv, 1.0 - huv);
+				float a = gloss * u_SSR.x * (1.0 - t / 121.0) * smoothstep(0.0, 0.05, min(edge.x, edge.y));
+				color = mix(color, rc, clamp(a * 0.6, 0.0, 0.85) * (1.0 - emitter));
+				break;
+			}
+		}
+	}
 	if (u_Depth.x > 0.0) // depth darkening: the far half of the screen fades toward black (lights keep some)
 		color *= 1.0 - u_Depth2.z * smoothstep(0.0, 1.0, far) * (1.0 - 0.5 * emitter);
 
@@ -446,15 +523,68 @@ void main()
 		vec3 acc = vec3(0.0);
 		for (int k = 0; k < STEPS; k++) {
 			float y = H - (float(k) + jitter) * dy;
-			float sigma = 0.03 * u_Fog.x * mistDensity(worldPos(perspToOrtho(pp, y), y), o); // along the perspective ray
+			vec3 Q = worldPos(perspToOrtho(pp, y), y); // along the perspective ray
+			float sigma = 0.03 * u_Fog.x * mistDensity(Q, o);
 			if (sigma <= 0.0)
 				continue;
 			float a = 1.0 - exp(-sigma * ds);
-			acc += T * a * (amb * (0.6 + 0.4 * y / H) + glow);
+			// halos: the mist around each of the strongest lights glows, out to 1.5 radii from the light itself
+			vec3 halo = vec3(0.0);
+			for (int i = 0; i < min(u_LightCount, 12) && u_Bloom.z > 0.0; i++) {
+				vec3 V = worldPos(u_LightPos[i].xy, u_Depth.x > 0.0 ? u_LightHeight[i].x : 40.0) - Q;
+				float x = dot(V, V) / (2.25 * u_LightPos[i].z * u_LightPos[i].z);
+				halo += u_LightColor[i].rgb * u_LightPos[i].w * max(1.0 - x, 0.0) / (1.0 + 12.0 * x);
+			}
+			acc += T * a * (amb * (0.6 + 0.4 * y / H) + glow + halo * (u_Bloom.z * u_Lighting.x * 0.6));
 			T *= 1.0 - a;
 		}
 		float keep = 1.0 - emitter; // spells shine through
 		color = mix(color, color * T + acc, keep);
+	}
+
+	// How lit the scene is overall (daylight, night, a dark cave): the game's image against its unlit colors, a few taps
+	// spread over the screen. Haze and rim light follow it.
+	float amb_k = 0.0, amb_a = 0.0;
+	for (int k = 0; k < 9; k++) {
+		vec2 uv = vec2(0.2 + 0.3 * float(k % 3), 0.25 + 0.25 * float(k / 3));
+		amb_k += dot(textureLod(u_SceneTexture, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
+		amb_a += dot(textureLod(u_AlbedoTexture, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
+	}
+	amb_k = clamp(amb_k / max(amb_a, 0.05), 0.0, 1.2) * (1.0 - min(d * 0.4, 0.85));
+
+	// Rim light: a thin bright edge where a character borders what's behind it, strongest along the top (light from
+	// behind and above), colored by the lights around; lifts characters off the ground.
+	if (u_Rim.x > 0.0 && abs(surface - 0.2) < 0.1) {
+		float rim = 0.0;
+		for (int k = 0; k < 8; k++) {
+			vec2 dir = vec2(cos(float(k) * 0.785398), sin(float(k) * 0.785398));
+			rim += abs(textureLod(u_EmissionTexture, tc + dir * u_Rim.y * px, 0.0).a - 0.2) > 0.1 ? 0.5 + 0.5 * max(dir.y, 0.0) : 0.0;
+		}
+		vec3 rl = light * (u_Lighting.x * 0.6) + vec3(0.3 + 0.3 * u_Sun.w) * amb_k;
+		color += min(rim / 3.0, 1.0) * u_Rim.x * rl * (0.4 + albedo) * (1.0 - emitter);
+	}
+
+	// Distance haze: up the screen (further away) colors fade toward a pale, desaturated average of the surroundings,
+	// as lit as the scene is: aerial perspective layers the depth.
+	if (u_Haze.x > 0.0) {
+		vec3 env = textureLod(u_AlbedoTexture, vec2(0.5, 0.75), u_GI.y + 4.0).rgb;
+		vec3 hz = mix(vec3(dot(env, vec3(0.3, 0.59, 0.11))), env, 0.5) * 1.3 * amb_k;
+		float farz = clamp(P.z / (2.0 * u_GameSize.y), 0.0, 1.0); // ground depth: 0 bottom of the screen, 1 top
+		color = mix(color, hz, u_Haze.x * smoothstep(u_Haze.y, 1.0, farz) * (1.0 - 0.6 * emitter));
+	}
+
+	// Light bloom: glowing things (spells, fire, auras) bleed soft light around them. The emission buffer's mips from
+	// 2 game px up, four diagonal taps each so the low mips don't show their blocks, wider mips weighted up.
+	if (u_Bloom.x > 0.0) {
+		vec3 b = vec3(0.0);
+		vec2 es = 1.0 / vec2(textureSize(u_EmissionTexture, 0));
+		for (int k = 0; k < 5; k++) {
+			float lod = u_Bloom.w + 1.0 + u_Bloom.y + float(k);
+			vec2 o = exp2(lod) * es * 0.5;
+			b += (textureLod(u_EmissionTexture, v_TexCoord + o, lod).rgb + textureLod(u_EmissionTexture, v_TexCoord - o, lod).rgb +
+				textureLod(u_EmissionTexture, v_TexCoord + vec2(o.x, -o.y), lod).rgb + textureLod(u_EmissionTexture, v_TexCoord + vec2(-o.x, o.y), lod).rgb) * (0.15 + 0.075 * float(k));
+		}
+		color += b * u_Bloom.x;
 	}
 	FragColor = vec4(color, 1.0);
 }

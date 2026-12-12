@@ -256,6 +256,37 @@ void saveIni()
 		"fog_density=%.2f\n"
 		"fog_height=%.0f\n"
 		"fog_start=%.2f\n"
+		"; Light bloom (needs lighting): glow around spells and fire. strength: 0-2, radius: 0-2, halos: 0-3 (lights glowing in the mist).\n"
+		"glow=%s\n"
+		"glow_strength=%.2f\n"
+		"glow_radius=%.2f\n"
+		"glow_halos=%.2f\n"
+		"; Sun/moon outdoors (needs depth): direction 0-360 degrees (0 right, 90 behind), elevation 15-75 degrees, clouds: 0-1.\n"
+		"sun=%s\n"
+		"sun_strength=%.2f\n"
+		"sun_direction=%.0f\n"
+		"sun_elevation=%.0f\n"
+		"sun_clouds=%.2f\n"
+		"; Distance haze (needs lighting). strength: 0-1, start: 0-1 (bottom to top of the screen).\n"
+		"haze=%s\n"
+		"haze_strength=%.2f\n"
+		"haze_start=%.2f\n"
+		"; Rim light on characters (needs lighting). strength: 0-2, width: 0.5-4 game px.\n"
+		"rim=%s\n"
+		"rim_strength=%.2f\n"
+		"rim_width=%.1f\n"
+		"; Depth ambient occlusion (needs depth). strength: 0-1, radius: 4-48 game px.\n"
+		"ssao=%s\n"
+		"ssao_strength=%.2f\n"
+		"ssao_radius=%.0f\n"
+		"; Floor reflections (needs depth). strength: 0-2, gloss: 0-1 (dry floors; wet ones mirror).\n"
+		"ssr=%s\n"
+		"ssr_strength=%.2f\n"
+		"ssr_gloss=%.2f\n"
+		"; Specular highlights (needs depth). strength: 0-2, shininess: 4-96.\n"
+		"specular=%s\n"
+		"specular_strength=%.2f\n"
+		"specular_shininess=%.0f\n"
 		"; Shadows from the strongest lights. softness: light size in game px, height: light height in game px.\n"
 		"shadows=%s\n"
 		"shadows_strength=%.3f\n"
@@ -335,6 +366,13 @@ void saveIni()
 		App.fog.density.value,
 		App.fog.height.value,
 		App.fog.start.value,
+		boolString(App.glow.active), App.glow.strength.value, App.glow.radius.value, App.glow.halos.value,
+		boolString(App.sun.active), App.sun.strength.value, App.sun.direction.value, App.sun.elevation.value, App.sun.clouds.value,
+		boolString(App.haze.active), App.haze.strength.value, App.haze.start.value,
+		boolString(App.rim.active), App.rim.strength.value, App.rim.width.value,
+		boolString(App.ssao.active), App.ssao.strength.value, App.ssao.radius.value,
+		boolString(App.ssr.active), App.ssr.strength.value, App.ssr.gloss.value,
+		boolString(App.specular.active), App.specular.strength.value, App.specular.shininess.value,
 		boolString(App.shadows.active),
 		App.shadows.strength.value,
 		App.shadows.softness.value,
@@ -522,6 +560,15 @@ void loadIni()
 		App.fog.density.value = getFloat("Graphic", "fog_density", App.fog.density);
 		App.fog.height.value = getFloat("Graphic", "fog_height", App.fog.height);
 		App.fog.start.value = getFloat("Graphic", "fog_start", App.fog.start);
+#define LOAD_FX(fx, ...) App.fx.active = getBool("Graphic", #fx, App.fx.active); for (auto [key, r] : { __VA_ARGS__ }) r->value = getFloat("Graphic", key, *r);
+		LOAD_FX(glow, std::pair{ "glow_strength", &App.glow.strength }, std::pair{ "glow_radius", &App.glow.radius }, std::pair{ "glow_halos", &App.glow.halos })
+		LOAD_FX(sun, std::pair{ "sun_strength", &App.sun.strength }, std::pair{ "sun_direction", &App.sun.direction }, std::pair{ "sun_elevation", &App.sun.elevation }, std::pair{ "sun_clouds", &App.sun.clouds })
+		LOAD_FX(haze, std::pair{ "haze_strength", &App.haze.strength }, std::pair{ "haze_start", &App.haze.start })
+		LOAD_FX(rim, std::pair{ "rim_strength", &App.rim.strength }, std::pair{ "rim_width", &App.rim.width })
+		LOAD_FX(ssao, std::pair{ "ssao_strength", &App.ssao.strength }, std::pair{ "ssao_radius", &App.ssao.radius })
+		LOAD_FX(ssr, std::pair{ "ssr_strength", &App.ssr.strength }, std::pair{ "ssr_gloss", &App.ssr.gloss })
+		LOAD_FX(specular, std::pair{ "specular_strength", &App.specular.strength }, std::pair{ "specular_shininess", &App.specular.shininess })
+#undef LOAD_FX
 		App.depth.lights.value = getFloat("Graphic", "depth_shadow_lights", App.depth.lights);
 		App.depth.thickness.value = getFloat("Graphic", "depth_thickness", App.depth.thickness);
 		App.shadows.active = getBool("Graphic", "shadows", App.shadows.active);

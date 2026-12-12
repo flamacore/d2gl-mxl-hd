@@ -42,6 +42,7 @@ typedef uint32_t(__stdcall* getUnitStat109d_t)(UnitAny* unit, uint32_t stat);
 typedef uint32_t(__stdcall* getUnitState_t)(UnitAny* unit, uint32_t state_no);
 typedef Room1*(__stdcall* getUnitRoom_t)(UnitAny* unit);
 typedef int(__stdcall* getLevelNoByRoom_t)(Room1* room);
+typedef uint8_t*(__stdcall* getLevelTxt_t)(int level_no); // Levels.txt record
 
 typedef void(__stdcall* clearScreen_t)(bool partial);
 typedef void(__stdcall* drawImage_t)(CellContext* cell, int x, int y, uint32_t gamma, int draw_mode, uint8_t* palette);
@@ -160,6 +161,7 @@ extern getUnitStat_t getUnitStat_Fn;
 extern getUnitState_t getUnitState_Fn;
 extern getUnitRoom_t getUnitRoom;
 extern getLevelNoByRoom_t getLevelNoByRoom;
+extern getLevelTxt_t getLevelTxt;
 extern uintptr_t getLevelName_Fn;
 extern AutomapStart_t AutomapStart;
 extern AutomapEnd_t AutomapEnd;

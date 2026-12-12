@@ -222,6 +222,51 @@ struct D2GLApp {
 		Range<float> start = { 0.55f, 0.0f, 1.0f };   // where it begins: 0 screen center, 1 the far edge
 	} fog;
 
+	struct { // light bloom (needs Dynamic Lighting): glowing things bleed soft light around them, lights glow in the mist
+		bool active = true;
+		Range<float> strength = { 0.6f, 0.0f, 2.0f };
+		Range<float> radius = { 0.5f, 0.0f, 2.0f }; // extra mips: each doubles the spread
+		Range<float> halos = { 1.0f, 0.0f, 3.0f };  // lights glowing in the ground mist
+	} glow;
+
+	struct { // sun/moon outdoors (needs 3D Depth): directional light with traced shadows, drifting cloud shadows
+		bool active = true;
+		Range<float> strength = { 0.5f, 0.0f, 1.0f };
+		Range<float> direction = { 315.0f, 0.0f, 360.0f }; // where it shines from, degrees: 0 right, 90 behind, 270 front
+		Range<float> elevation = { 40.0f, 15.0f, 75.0f };  // degrees above the horizon: lower = longer shadows
+		Range<float> clouds = { 0.35f, 0.0f, 1.0f };
+	} sun;
+
+	struct { // distance haze (needs Dynamic Lighting): further away fades toward the air's color
+		bool active = true;
+		Range<float> strength = { 0.3f, 0.0f, 1.0f };
+		Range<float> start = { 0.45f, 0.0f, 1.0f }; // 0 bottom of the screen, 1 top
+	} haze;
+
+	struct { // rim light on characters (needs Dynamic Lighting)
+		bool active = true;
+		Range<float> strength = { 0.5f, 0.0f, 2.0f };
+		Range<float> width = { 1.5f, 0.5f, 4.0f }; // game px
+	} rim;
+
+	struct { // ambient occlusion from the 3D depth (needs 3D Depth)
+		bool active = true;
+		Range<float> strength = { 0.5f, 0.0f, 1.0f };
+		Range<float> radius = { 14.0f, 4.0f, 48.0f }; // game px
+	} ssao;
+
+	struct { // screen-space reflections on the floor (needs 3D Depth)
+		bool active = true;
+		Range<float> strength = { 1.0f, 0.0f, 2.0f };
+		Range<float> gloss = { 0.12f, 0.0f, 1.0f }; // dry floors (wet ones mirror)
+	} ssr;
+
+	struct { // specular highlights of point lights on bumps (needs 3D Depth)
+		bool active = true;
+		Range<float> strength = { 0.5f, 0.0f, 2.0f };
+		Range<float> shininess = { 24.0f, 4.0f, 96.0f };
+	} specular;
+
 	struct {
 		bool active = true;
 		bool hide_d2 = true; // drop D2's skewed sprite shadows while light shadows are on

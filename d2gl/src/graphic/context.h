@@ -145,6 +145,7 @@ class Context {
 	uint32_t m_weather_vertices = 0; // rain drawn this frame
 	float m_wetness = 0.0f;          // 0 dry .. 1 soaked
 	int m_wet_level = -1;
+	float m_outdoor = 0.0f;          // sun/moon: 0 inside .. 1 outdoors, faded
 	size_t m_wall_vstart = SIZE_MAX; // first vertex of the wall tile being drawn (ground lines filled in by addWallSegment)
 	std::chrono::steady_clock::time_point m_wet_time = std::chrono::steady_clock::now();
 

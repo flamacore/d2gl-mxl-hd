@@ -561,6 +561,99 @@ void Menu::draw()
 						drawDescription("Where it starts: lower reaches closer to the middle of the screen.", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();
 				}
+				if (ImGui::CollapsingHeader("Light Bloom##hdr")) {
+					drawCheckbox_m("Enable Light Bloom", App.glow.active, "Glowing things (spells, fire, auras) bleed soft light around them, and lights glow in the ground mist.", glow)
+						saveBool("Graphic", "glow", App.glow.active);
+					ImGui::BeginDisabled(!App.glow.active);
+						drawSlider_m(float, "", App.glow.strength, "%.2f", "", glow_strength)
+							saveFloat("Graphic", "glow_strength", App.glow.strength.value);
+						drawDescription("Brightness of the glow.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.glow.radius, "%.2f", "", glow_radius)
+							saveFloat("Graphic", "glow_radius", App.glow.radius.value);
+						drawDescription("How far it spreads.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.glow.halos, "%.2f", "", glow_halos)
+							saveFloat("Graphic", "glow_halos", App.glow.halos.value);
+						drawDescription("Glow of lights in the ground mist.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Sun & Moon##hdr")) {
+					drawCheckbox_m("Enable Sun & Moon", App.sun.active, "Outdoors only (needs 3D Depth): a directional light that shapes daylight or moonlight, with traced shadows and drifting cloud shadows.", sun)
+						saveBool("Graphic", "sun", App.sun.active);
+					ImGui::BeginDisabled(!App.sun.active);
+						drawSlider_m(float, "", App.sun.strength, "%.2f", "", sun_strength)
+							saveFloat("Graphic", "sun_strength", App.sun.strength.value);
+						drawDescription("How much it shapes the scene.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.sun.direction, "%.0f", "", sun_direction)
+							saveFloat("Graphic", "sun_direction", App.sun.direction.value);
+						drawDescription("Where it shines from, degrees: 0 right, 90 behind, 270 front.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.sun.elevation, "%.0f", "", sun_elevation)
+							saveFloat("Graphic", "sun_elevation", App.sun.elevation.value);
+						drawDescription("Height above the horizon: lower casts longer shadows.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.sun.clouds, "%.2f", "", sun_clouds)
+							saveFloat("Graphic", "sun_clouds", App.sun.clouds.value);
+						drawDescription("Cloud shadows drifting over the ground.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Distance Haze##hdr")) {
+					drawCheckbox_m("Enable Distance Haze", App.haze.active, "Further away (up the screen) fades toward the air's color, layering the depth.", haze)
+						saveBool("Graphic", "haze", App.haze.active);
+					ImGui::BeginDisabled(!App.haze.active);
+						drawSlider_m(float, "", App.haze.strength, "%.2f", "", haze_strength)
+							saveFloat("Graphic", "haze_strength", App.haze.strength.value);
+						drawDescription("Thickness of the haze.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.haze.start, "%.2f", "", haze_start)
+							saveFloat("Graphic", "haze_start", App.haze.start.value);
+						drawDescription("Where it starts: 0 bottom of the screen, 1 top.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Rim Light##hdr")) {
+					drawCheckbox_m("Enable Rim Light", App.rim.active, "A thin bright edge on characters, lit by the lights around them; lifts them off the ground.", rim)
+						saveBool("Graphic", "rim", App.rim.active);
+					ImGui::BeginDisabled(!App.rim.active);
+						drawSlider_m(float, "", App.rim.strength, "%.2f", "", rim_strength)
+							saveFloat("Graphic", "rim_strength", App.rim.strength.value);
+						drawDescription("Brightness of the edge.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.rim.width, "%.1f", "", rim_width)
+							saveFloat("Graphic", "rim_width", App.rim.width.value);
+						drawDescription("Width of the edge (game px).", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Depth Occlusion##hdr")) {
+					drawCheckbox_m("Enable Depth Occlusion", App.ssao.active, "Ambient occlusion from the 3D depth (needs 3D Depth): characters against walls, props in corners, between legs and gear.", ssao)
+						saveBool("Graphic", "ssao", App.ssao.active);
+					ImGui::BeginDisabled(!App.ssao.active);
+						drawSlider_m(float, "", App.ssao.strength, "%.2f", "", ssao_strength)
+							saveFloat("Graphic", "ssao_strength", App.ssao.strength.value);
+						drawDescription("Darkness of occluded spots.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.ssao.radius, "%.0f", "", ssao_radius)
+							saveFloat("Graphic", "ssao_radius", App.ssao.radius.value);
+						drawDescription("How far it looks (game px).", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Reflections##hdr")) {
+					drawCheckbox_m("Enable Reflections", App.ssr.active, "Screen-space reflections on the floor (needs 3D Depth): wet ground mirrors walls and characters, dry ground has a sheen.", ssr)
+						saveBool("Graphic", "ssr", App.ssr.active);
+					ImGui::BeginDisabled(!App.ssr.active);
+						drawSlider_m(float, "", App.ssr.strength, "%.2f", "", ssr_strength)
+							saveFloat("Graphic", "ssr_strength", App.ssr.strength.value);
+						drawDescription("Strength of the reflections.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.ssr.gloss, "%.2f", "", ssr_gloss)
+							saveFloat("Graphic", "ssr_gloss", App.ssr.gloss.value);
+						drawDescription("Sheen of dry floors (wet ones always mirror).", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Specular Highlights##hdr")) {
+					drawCheckbox_m("Enable Specular Highlights", App.specular.active, "Shiny highlights of the lights on bumps and edges (needs 3D Depth); stronger on wet ground.", specular)
+						saveBool("Graphic", "specular", App.specular.active);
+					ImGui::BeginDisabled(!App.specular.active);
+						drawSlider_m(float, "", App.specular.strength, "%.2f", "", specular_strength)
+							saveFloat("Graphic", "specular_strength", App.specular.strength.value);
+						drawDescription("Brightness of the highlights.", m_colors[Color::Gray], 12);
+						drawSlider_m(float, "", App.specular.shininess, "%.0f", "", specular_shininess)
+							saveFloat("Graphic", "specular_shininess", App.specular.shininess.value);
+						drawDescription("Higher = smaller, sharper highlights.", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
 				if (ImGui::CollapsingHeader("3D Depth##hdr")) {
 					drawCheckbox_m("3D Point Lights", App.depth.active, "Fake depth from sprite feet and wall bases: pools under lights, walls lit on the facing side, Light Shadows traced for every light.", depth)
 						saveBool("Graphic", "depth", App.depth.active);

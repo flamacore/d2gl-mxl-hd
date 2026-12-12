@@ -107,12 +107,20 @@ it parks every effect without losing your settings, for a quick comparison.
 | Bounced Light | strength, reach |
 | Wet Floors | darkening, reflection strength and length (while it rains) |
 | Ground Mist | thickness, layer height, start distance |
+| Light Bloom | strength, radius, halos of lights in the mist |
+| Sun & Moon | outdoors only: strength, direction, elevation, cloud shadows |
+| Distance Haze | strength, start |
+| Rim Light | strength, width (characters) |
+| Depth Occlusion | strength, radius |
+| Reflections | strength, gloss of dry floors (wet floors mirror) |
+| Specular Highlights | strength, shininess |
 | 3D Depth | 3D point lights, depth darkening, a debug view of the depth |
 
 Some effects lean on others: **Parallax Depth** needs the perspective camera and dynamic lighting, **Depth of Field** needs TAA, and
-**3D Depth** makes Light Shadows trace every shadowed light.
+**3D Depth** makes Light Shadows trace every shadowed light. Sun & Moon, Depth Occlusion, Reflections and Specular Highlights need
+3D Depth. With TAA on, traced shadows are smoothed over frames, so thin and fading shadows don't look dithered.
 
-**Performance tips:** the heaviest parts are traced shadows (lower "shadowed lights"), ground mist and parallax depth. Turn those
+**Performance tips:** the heaviest parts are traced shadows (lower "shadowed lights"), Sun & Moon shadows, reflections, ground mist and parallax depth. Turn those
 down first if your frame rate drops.
 
 ## Known limitations

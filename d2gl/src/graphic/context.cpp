@@ -722,6 +722,17 @@ void Context::renderThread(void* context)
 					static const auto fog_t0 = std::chrono::steady_clock::now(); // the mist drifts in real time
 					const float fog_t = std::chrono::duration<float>(std::chrono::steady_clock::now() - fog_t0).count();
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Fog", { App.fog.active ? App.fog.density.value : 0.0f, App.fog.height.value, fog_t, App.fog.start.value });
+					const float rad = 0.0174533f;
+					const float az = App.sun.direction.value * rad, el = App.sun.elevation.value * rad;
+					const bool d3 = App.depth.active;
+					ctx->m_lighting_pipeline->setUniform1f("u_Frame", App.taa.active ? (float)(frame_no % 64) : 0.0f);
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Bloom", { App.glow.active ? App.glow.strength.value : 0.0f, App.glow.radius.value, App.glow.active ? App.glow.halos.value : 0.0f, log2f((float)RENDERSCALE()) });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Sun", { cosf(az) * cosf(el), sinf(el), sinf(az) * cosf(el), App.sun.active && d3 ? App.sun.strength.value * ctx->m_outdoor : 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Sun2", { App.sun.clouds.value, 0.0f, 0.0f, 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_SSAO", { App.ssao.active && d3 ? App.ssao.strength.value : 0.0f, App.ssao.radius.value, 0.0f, 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_SSR", { App.ssr.active && d3 ? App.ssr.strength.value : 0.0f, App.ssr.gloss.value, App.specular.active && d3 ? App.specular.strength.value : 0.0f, App.specular.shininess.value });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Haze", { App.haze.active ? App.haze.strength.value : 0.0f, App.haze.start.value, 0.0f, 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_Rim", { App.rim.active ? App.rim.strength.value : 0.0f, App.rim.width.value, 0.0f, 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Wet", { App.wet.active ? ctx->m_wetness : 0.0f, App.wet.darken.value, App.wet.reflections.value, App.wet.length.value });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_ShadowParams", { (float)shadowed, App.shadows.strength.value, App.shadows.reach.value, App.lighting.relief.value });
 					ctx->m_lighting_pipeline->setUniform1i("u_LightCount", pl.count);
@@ -1161,6 +1172,10 @@ void Context::beginFrame()
 			m_wetness = 0.0f;
 		m_wet_level = level;
 		m_wetness += (target - m_wetness) * std::min(dt / (target > m_wetness ? 4.0f : 25.0f), 1.0f);
+		// Sun/moon: outdoors by Levels.txt IsInside (record +0x08); 1.13c only. ponytail: other versions stay inside.
+		const uint8_t* txt = (level > 0 && isVer(V_113c)) ? d2::getLevelTxt(level) : nullptr;
+		const float outdoor = txt && !txt[8] ? 1.0f : 0.0f;
+		m_outdoor += (outdoor - m_outdoor) * std::min(dt * 2.0f, 1.0f);
 		m_weather_vertices = 0;
 	}
 
