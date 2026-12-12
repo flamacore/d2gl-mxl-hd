@@ -26,6 +26,7 @@ uint32_t mpqLoad(const char* mpqfile);
 glm::ivec2 getCursorPos();
 bool isPerspective();
 bool isEscMenuOpen();
+bool isWorldMenuOpen();
 bool isLangCJK(uint32_t lang_id);
 
 UnitAny* getPlayerUnit();

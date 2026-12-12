@@ -314,7 +314,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 			// Perspective: over the world, the game gets the flat-layout ground point under the pointer (it picks and
 			// walks there); the cursor is drawn shifted back under the pointer. Not over the bottom bar or side panels.
 			App.game.cursor_shift = { 0.0f, 0.0f };
-			if (const PerspCam cam = perspCamera(glm::vec2(App.game.size)); cam.p.x > 0.0f && !d2::isEscMenuOpen()) {
+			if (const PerspCam cam = perspCamera(glm::vec2(App.game.size)); cam.p.x > 0.0f && !d2::isEscMenuOpen() && !d2::isWorldMenuOpen()) {
 				const glm::vec2 gs = glm::vec2(App.game.size);
 				const uint32_t panels = *d2::screen_shift; // live: tile drawing stops (and can't report it) once both panels cover the world
 				const bool panel = ((panels & SCREENPANEL_RIGHT) && x >= gs.x * 0.5f) || ((panels & SCREENPANEL_LEFT) && x < gs.x * 0.5f);

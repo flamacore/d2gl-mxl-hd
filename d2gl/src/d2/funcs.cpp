@@ -56,6 +56,14 @@ bool isEscMenuOpen()
 	return *esc_menu_open || control;
 }
 
+// A menu drawn over the world whose clicks aren't world clicks: NPC menu (8), skill picker (3), help screen (0x21).
+// esc_menu_open is entry 9 of D2Client's UI state table (one dword per UI window).
+bool isWorldMenuOpen()
+{
+	const uint32_t* ui = (const uint32_t*)esc_menu_open - 9;
+	return ui[0x03] || ui[0x08] || ui[0x21];
+}
+
 bool isLangCJK(uint32_t lang_id)
 {
 	return lang_id == LANG_JPN || lang_id == LANG_KOR || lang_id == LANG_CHI;
