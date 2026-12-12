@@ -475,7 +475,11 @@ bool __stdcall drawTransWallTileHooked(TileContext* tile, int x, int y, GFXLight
 	App.game.draw_class = 3;
 	App.game.wall_orientation = tile->dwOrientation;
 	App.game.wall_box = { 1e9f, 1e9f, -1e9f, -1e9f };
-	const bool ret = drawTransWallTile(tile, x - offset.x, y - offset.y, light, screen_panels, alpha);
+	// Perspective: D2 fades every wall in front of the player; in 3D that reads as the floor drawn over the wall. Draw it
+	// solid and let the game shader open a see-through hole only where it covers the player.
+	App.game.faded_wall = App.persp.active && ISGLIDE3X();
+	const bool ret = App.game.faded_wall ? drawWallTile(tile, x - offset.x, y - offset.y, light, screen_panels) : drawTransWallTile(tile, x - offset.x, y - offset.y, light, screen_panels, alpha);
+	App.game.faded_wall = false;
 	addWallFootprint(tile, x - offset.x, y - offset.y);
 	App.game.wall_orientation = 0;
 	App.game.draw_class = 1;

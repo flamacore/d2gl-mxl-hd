@@ -252,7 +252,9 @@ Context::Context()
 			// Opaque draws alpha-blend so soft sprite edges (shader alpha < 1) blend; everything else writes alpha 1.
 			const auto color = (blend.second.second == BlendType::One_Zero) ? BlendType::SAlpha_OneMinusSAlpha : blend.second.second;
 			const auto height = (blend.second.second == BlendType::One_Zero) ? BlendType::SAlpha_OneMinusSAlpha : BlendType::Zero_One; // opaque only
-			game_pipeline_ci.attachment_blends.push_back({ color, BlendType::SAlpha_OneMinusSAlpha, BlendType::SAlpha_OneMinusSAlpha, hd_punch, color, BlendType::One_One_AlphaSet, height, height });
+			// emission: opaque draws replace it (a wall in front hides the fire behind it from bloom), the rest add
+			const auto emit = (blend.second.second == BlendType::One_Zero) ? BlendType::One_Zero : BlendType::One_One_AlphaSet;
+			game_pipeline_ci.attachment_blends.push_back({ color, BlendType::SAlpha_OneMinusSAlpha, BlendType::SAlpha_OneMinusSAlpha, hd_punch, color, emit, height, height });
 		}
 		m_game_pipeline = Context::createPipeline(game_pipeline_ci);
 
@@ -487,7 +489,7 @@ void Context::renderThread(void* context)
 			ctx->setJitter(taa_now ? glm::vec2(halton(k, 2) - 0.5f, halton(k, 3) - 0.5f) * 2.0f / rs : glm::vec2(0.0f));
 			const glm::vec2 gs = glm::vec2(cmd->m_game_size);
 			const PerspCam cam = perspCamera(gs);
-			ctx->setPersp(cam.p, cam.k);
+			ctx->setPersp(cam.p, cam.k, cmd->m_player.z > 0.0f ? glm::vec4(cmd->m_player.x, cmd->m_player.y, 1.0f, 0.0f) : glm::vec4(0.0f));
 		}
 
 		for (uint32_t i = 0; i < cmd->m_count; i++) {
@@ -1083,14 +1085,17 @@ void Context::onShaderChange()
 }
 
 // glProgramUniform (GL 4.1): Pipeline::setUniform* would bind the game program at blend index 0 mid-frame
-void Context::setPersp(glm::vec4 p, glm::vec4 k)
+void Context::setPersp(glm::vec4 p, glm::vec4 k, glm::vec4 player)
 {
 	if (!glProgramUniform4f)
 		return;
 	if (m_persp_loc == -2) {
 		m_persp_loc = glGetUniformLocation(m_game_pipeline->getId(), "u_Persp");
 		m_perspk_loc = glGetUniformLocation(m_game_pipeline->getId(), "u_PerspK");
+		m_player_loc = glGetUniformLocation(m_game_pipeline->getId(), "u_Player");
 	}
+	if (m_player_loc >= 0)
+		glProgramUniform4f(m_game_pipeline->getId(), m_player_loc, player.x, player.y, player.z, player.w);
 	if (m_persp_loc >= 0)
 		glProgramUniform4f(m_game_pipeline->getId(), m_persp_loc, p.x, p.y, p.z, p.w);
 	if (m_perspk_loc >= 0)
@@ -1401,6 +1406,8 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 		if (cls == 1 && (m_current_blend_index & 3) == 2)
 			cls = !d2::currently_drawing_unit ? 5 : (d2::currently_drawing_unit->dwType == d2::UnitType::Object ? 6 : 1);
 		m_vertices.ptr->tex_ids.y |= cls << 8;
+		if (App.game.faded_wall)
+			m_vertices.ptr->tex_ids.y |= 1 << 13;
 	}
 	m_vertices.ptr->tex_ids.y |= (m_current_blend_index & 3) << 11; // all stages: the shader keeps UI translucency
 	m_vertices.ptr->flags = m_vertex_params.flags;

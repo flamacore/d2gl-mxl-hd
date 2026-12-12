@@ -93,6 +93,7 @@ struct D2GLApp {
 		bool anchor_valid = false; // draw_anchor holds the foot point of the sprite being drawn
 		int wall_orientation = 0; // DT1 orientation of the wall tile being drawn (0: none)
 		int roof_height = 0;      // DT1 roof height of the roof tile being drawn (game px)
+		bool faded_wall = false; // perspective: a wall D2 wanted see-through, drawn solid with a hole around the player
 		bool tile_animated = false; // the floor tile being drawn is animated (water, lava)
 		glm::vec2 cursor_shift = { 0.0f, 0.0f }; // perspective: real pointer minus the mouse position the game sees
 		glm::vec4 wall_box = { 1e9f, 1e9f, -1e9f, -1e9f }; // drawn bbox of that tile (game px)
@@ -144,8 +145,8 @@ struct D2GLApp {
 
 	struct {
 		bool active = true;
-		Range<float> strength = { 0.026f, 0.0f, 1.0f };
-		Range<float> sigma = { 0.275f, 0.02f, 0.5f };
+		Range<float> strength = { 0.047f, 0.0f, 1.0f };
+		Range<float> sigma = { 0.245f, 0.02f, 0.5f };
 		bool steer = true; // steering kernel regression instead of xBR + bilateral
 	} sprite_filter;
 
@@ -153,15 +154,15 @@ struct D2GLApp {
 
 	struct { // perspective camera over the world (glide): vertices projected from their fake 3D position
 		bool active = true;
-		Range<float> strength = { 0.185f, 0.05f, 0.35f }; // 1000 / camera distance (game px)
-		Range<float> tilt = { -0.134f, -0.9f, 0.9f };       // + more top-down: tall things lean more, depth converges less
-		Range<float> zoom = { 1.048f, 0.9f, 1.4f };        // 1 = the flat game's scale at the player
+		Range<float> strength = { 0.147f, 0.05f, 0.35f }; // 1000 / camera distance (game px)
+		Range<float> tilt = { -0.211f, -0.9f, 0.9f };       // + more top-down: tall things lean more, depth converges less
+		Range<float> zoom = { 0.998f, 0.9f, 1.4f };        // 1 = the flat game's scale at the player
 		bool fill = false; // zoom in until the corners hold ground (not needed while the game draws past its view, 1.13c)
 	} persp;
 
 	struct { // camera life (perspective camera): trails the player a little, leans in during fights
 		bool active = false;
-		Range<float> lag = { 12.915f, 2.0f, 24.0f };         // how far it trails (game px)
+		Range<float> lag = { 13.0f, 2.0f, 24.0f };         // how far it trails (game px)
 		Range<float> fight_zoom = { 0.0f, 0.0f, 0.15f }; // extra zoom while spells fly around the player
 		glm::vec2 offset = { 0.0f, 0.0f }; // runtime: lag offset (game px, y down)
 		float zoom = 1.0f;                 // runtime: fight zoom factor
@@ -170,18 +171,18 @@ struct D2GLApp {
 
 	struct { // parallax occlusion of floor and wall bumps under the perspective camera (lighting pass)
 		bool active = true;
-		Range<float> depth = { 19.273f, 2.0f, 32.0f }; // bump depth (game px)
+		Range<float> depth = { 17.518f, 2.0f, 32.0f }; // bump depth (game px)
 	} pom;
 
 	struct { // tilt-shift depth of field on the lit world (needs TAA: runs on its resolved frame)
 		bool active = true;
 		Range<float> blur = { 2.159f, 0.5f, 8.0f };     // max blur radius (game px)
-		Range<float> focus = { 168.182f, 0.0f, 300.0f }; // depth around the player kept sharp (game px)
+		Range<float> focus = { 204.884f, 0.0f, 300.0f }; // depth around the player kept sharp (game px)
 	} dof;
 
 	struct { // temporal anti-aliasing of the lit world (glide): jittered frames blended along camera and unit motion
 		bool active = true;
-		Range<float> blend = { 0.079f, 0.04f, 0.5f }; // weight of the current frame
+		Range<float> blend = { 0.195f, 0.04f, 0.5f }; // weight of the current frame
 	} taa;
 
 	struct {
@@ -189,7 +190,7 @@ struct D2GLApp {
 		Range<float> intensity = { 0.468f, 0.0f, 4.0f };
 		Range<float> radius = { 0.638f, -2.0f, 2.0f };
 		Range<float> darkness = { 0.489f, 0.0f, 2.0f };
-		Range<float> effects = { 0.427f, 0.1f, 1.0f }; // brightness of additive effects (spells)
+		Range<float> effects = { 0.43f, 0.1f, 1.0f }; // brightness of additive effects (spells)
 		Range<float> relief = { 1.26f, 0.0f, 3.0f };  // floor bumps under point lights (normals from brightness)
 		Range<float> relief_objects = { 1.06f, 0.0f, 3.0f }; // the same for walls and characters
 		Range<float> smoothing = { 0.97f, 0.0f, 0.97f };
@@ -198,10 +199,10 @@ struct D2GLApp {
 	struct { // ambient occlusion (needs Dynamic Lighting): contact shading below walls and props, cavity shading in cracks
 		bool active = true;
 		Range<float> strength = { 0.43f, 0.0f, 1.0f };
-		Range<float> contact = { 0.22f, 0.0f, 1.0f };         // darkness right at a wall's or prop's base
-		Range<float> contact_length = { 9.0f, 4.0f, 48.0f }; // how far it reaches onto the floor, game px
-		Range<float> cavity = { 0.32f, 0.0f, 1.0f };          // darkness of cracks and mortar
-		Range<float> cavity_radius = { 4.3f, 1.0f, 6.0f };    // crack width picked up, game px
+		Range<float> contact = { 0.35f, 0.0f, 1.0f };         // darkness right at a wall's or prop's base
+		Range<float> contact_length = { 24.0f, 4.0f, 48.0f }; // how far it reaches onto the floor, game px
+		Range<float> cavity = { 0.6f, 0.0f, 1.0f };          // darkness of cracks and mortar
+		Range<float> cavity_radius = { 4.1f, 1.0f, 6.0f };    // crack width picked up, game px
 		Range<float> blur = { 1.9f, 0.0f, 4.0f };             // softens both, game px
 	} ao;
 
@@ -221,16 +222,16 @@ struct D2GLApp {
 	struct { // fake depth: per-pixel height above the ground from sprite feet and wall base lines (glide only)
 		bool active = true; // 3D point lights; Light Shadows then trace every light through the height buffer
 		Range<float> lights = { 16.0f, 1.0f, 48.0f };    // how many of the strongest lights trace shadows
-		Range<float> thickness = { 38.0f, 4.0f, 96.0f }; // how deep a sprite is assumed to be (walls x3), game px
+		Range<float> thickness = { 19.0f, 4.0f, 96.0f }; // how deep a sprite is assumed to be (walls x3), game px
 		Range<float> fog = { 0.89f, 0.0f, 1.0f };        // depth darkening: further up the screen = further away = darker
 		bool debug = false; // show the height buffer
 	} depth;
 
 	struct { // ground mist: a ray-marched cloud layer at the far edges; anything taller than it sticks out
 		bool active = true;
-		Range<float> density = { 0.82f, 0.0f, 2.0f };
-		Range<float> height = { 91.0f, 8.0f, 96.0f }; // layer thickness, game px
-		Range<float> start = { 0.79f, 0.0f, 1.0f };   // where it begins: 0 screen center, 1 the far edge
+		Range<float> density = { 0.01f, 0.0f, 2.0f };
+		Range<float> height = { 96.0f, 8.0f, 96.0f }; // layer thickness, game px
+		Range<float> start = { 0.32f, 0.0f, 1.0f };   // where it begins: 0 screen center, 1 the far edge
 	} fog;
 
 	struct { // act colors (needs Dynamic Lighting): mist and haze take each act's air color; caves get thicker mist
@@ -247,40 +248,40 @@ struct D2GLApp {
 
 	struct { // light shafts (needs 3D Depth): air lit by lights and the sun, cut by walls and characters
 		bool active = true;
-		Range<float> strength = { 0.28f, 0.0f, 2.0f };
-		Range<float> sun = { 0.25f, 0.0f, 1.0f };
+		Range<float> strength = { 0.157f, 0.0f, 2.0f };
+		Range<float> sun = { 0.181f, 0.0f, 1.0f };
 	} shafts;
 
 	struct { // floating particles (needs 3D Depth): dust and sparks in the light, fireflies outdoors at night
 		bool active = true;
-		Range<float> density = { 0.26f, 0.0f, 1.0f };
+		Range<float> density = { 0.643f, 0.0f, 1.0f };
 		Range<float> brightness = { 0.67f, 0.0f, 3.0f };
 		Range<float> fireflies = { 1.0f, 0.0f, 1.0f };
 	} particles;
 
 	struct { // the player's own light (needs Dynamic Lighting): a point light carried by the player; casts shadows
 		bool active = true;
-		Range<float> strength = { 0.445f, 0.0f, 2.0f };
-		Range<float> radius = { 157.448f, 80.0f, 500.0f }; // game px
+		Range<float> strength = { 0.51f, 0.0f, 2.0f };
+		Range<float> radius = { 216.0f, 80.0f, 500.0f }; // game px
 	} player_light;
 
 	struct { // water (needs 3D Depth): ripples, reflections and highlights on animated water tiles
 		bool active = true;
-		Range<float> strength = { 1.0f, 0.0f, 2.0f };
-		Range<float> size = { 14.0f, 4.0f, 40.0f }; // ripple size, game px
-		Range<float> speed = { 0.6f, 0.0f, 2.0f };
+		Range<float> strength = { 1.63f, 0.0f, 2.0f };
+		Range<float> size = { 25.0f, 4.0f, 40.0f }; // ripple size, game px
+		Range<float> speed = { 0.63f, 0.0f, 2.0f };
 	} water;
 
 	struct { // light bloom (needs Dynamic Lighting): glowing things bleed soft light around them, lights glow in the mist
 		bool active = true;
 		Range<float> strength = { 0.03f, 0.0f, 2.0f };
-		Range<float> radius = { 0.16f, 0.0f, 2.0f }; // extra mips: each doubles the spread
-		Range<float> halos = { 2.29f, 0.0f, 3.0f };  // lights glowing in the ground mist
+		Range<float> radius = { 0.03f, 0.0f, 2.0f }; // extra mips: each doubles the spread
+		Range<float> halos = { 2.05f, 0.0f, 3.0f };  // lights glowing in the ground mist
 	} glow;
 
 	struct { // sun/moon outdoors (needs 3D Depth): directional light with traced shadows, drifting cloud shadows
 		bool active = true;
-		Range<float> strength = { 0.43f, 0.0f, 1.0f };
+		Range<float> strength = { 0.68f, 0.0f, 1.0f };
 		Range<float> direction = { 162.0f, 0.0f, 360.0f }; // where it shines from, degrees: 0 right, 90 behind, 270 front
 		Range<float> elevation = { 42.0f, 15.0f, 75.0f };  // degrees above the horizon: lower = longer shadows
 		Range<float> clouds = { 0.19f, 0.0f, 1.0f };
@@ -288,8 +289,8 @@ struct D2GLApp {
 
 	struct { // distance haze (needs Dynamic Lighting): further away fades toward the air's color
 		bool active = true;
-		Range<float> strength = { 0.21f, 0.0f, 1.0f };
-		Range<float> start = { 0.81f, 0.0f, 1.0f }; // 0 bottom of the screen, 1 top
+		Range<float> strength = { 0.22f, 0.0f, 1.0f };
+		Range<float> start = { 0.78f, 0.0f, 1.0f }; // 0 bottom of the screen, 1 top
 	} haze;
 
 	struct { // rim light on characters (needs Dynamic Lighting)
@@ -300,14 +301,14 @@ struct D2GLApp {
 
 	struct { // ambient occlusion from the 3D depth (needs 3D Depth)
 		bool active = true;
-		Range<float> strength = { 0.43f, 0.0f, 1.0f };
+		Range<float> strength = { 0.529f, 0.0f, 1.0f };
 		Range<float> radius = { 25.0f, 4.0f, 48.0f }; // game px
 	} ssao;
 
 	struct { // screen-space reflections on the floor (needs 3D Depth)
 		bool active = true;
 		Range<float> strength = { 1.62f, 0.0f, 2.0f };
-		Range<float> gloss = { 0.02f, 0.0f, 1.0f }; // dry floors (wet ones mirror)
+		Range<float> gloss = { 0.064f, 0.0f, 1.0f }; // dry floors (wet ones mirror)
 	} ssr;
 
 	struct { // specular highlights of point lights on bumps (needs 3D Depth)

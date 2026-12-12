@@ -43,6 +43,7 @@ flat out uvec4 v_Flags;
 flat out vec2 v_InterpA; // x: history slot + 1 (0: off), y: blend progress toward the current frame
 out vec2 v_InterpP;      // texel in the previous frame
 out vec3 v_Ground;       // x: ground line, y: kind, z: vertex y (game px, y down)
+out vec2 v_Flat;         // flat vertex position (game px, y down)
 flat out vec2 v_Motion;
 
 void main()
@@ -77,6 +78,7 @@ void main()
 	v_InterpA = vec2(Interp.x, Interp.y / 10000.0);
 	v_InterpP = Interp.zw;
 	v_Ground = vec3(Ground, Position.y);
+	v_Flat = Position;
 	v_Motion = Motion / 16.0;
 	// Perspective: world vertices (class set) move to where a perspective camera sees them. Each vertex knows its 3D
 	// position: floors height 0, cards and walls stand on their ground line, roofs carry their height. The scale is 1
@@ -125,10 +127,12 @@ flat in uvec4 v_Flags;
 flat in vec2 v_InterpA;
 in vec2 v_InterpP;
 in vec3 v_Ground;
+in vec2 v_Flat;
+uniform vec4 u_Player; // xy: player foot (flat game px, y down), z: 1 = known
 flat in vec2 v_Motion;
 
 // v_TexIds.y: bits 0-3 log2(width), 4-7 log2(height), 8-10 class (0 ui, 1 sprite, 2 ground, 3 wall, 4 shadow),
-// 11-12 blend index (0 opaque, 1 multiply, 2 additive, 3 alpha).
+// 11-12 blend index (0 opaque, 1 multiply, 2 additive, 3 alpha), 13 wall D2 wanted faded (perspective).
 // ponytail: per-class strengths hardcoded, expose in ini if tuning per class matters.
 const int INTERP_FIRST_LAYER = 512; // AnimInterp::FIRST_LAYER
 const int INTERP_FLOW_LAYER = 576;  // AnimInterp::FLOW_LAYER
@@ -421,6 +425,10 @@ void main()
 	FragColor.b = u_Gamma[int(FragColor.b * 255)].b;
 	int blend = (v_TexIds.y >> 11) & 3;
 	FragColor.a = blend == 0 ? g_EdgeAlpha : (v_Flags.z == 1u ? v_Color2.a : 1.0); // blend 0 (opaque, alpha-blends for soft sprite edges): 1 except those
+	if (((v_TexIds.y >> 13) & 1) != 0 && u_Player.z > 0.0) { // a wall D2 wanted faded: see-through only around the player
+		vec2 d = (v_Flat - u_Player.xy + vec2(0.0, 40.0)) / vec2(55.0, 75.0); // ponytail: fixed body-sized ellipse (game px)
+		FragColor.a *= mix(0.3, 1.0, smoothstep(0.75, 1.0, length(d)));
+	}
 	float raw_mx = max(FragColor.r, max(FragColor.g, FragColor.b)); // before effect dimming
 	if (blend == 2 && ((v_TexIds.y >> 8) & 7) > 0)
 		FragColor.rgb *= u_SpriteFilter.z * EFFECT_SPRITE; // world additive effects (spells): piles of particles stop clipping to white
