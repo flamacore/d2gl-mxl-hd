@@ -169,7 +169,7 @@ struct D2GLApp {
 	} cam_life;
 
 	struct { // parallax occlusion of floor and wall bumps under the perspective camera (lighting pass)
-		bool active = false;
+		bool active = true;
 		Range<float> depth = { 19.273f, 2.0f, 32.0f }; // bump depth (game px)
 	} pom;
 
