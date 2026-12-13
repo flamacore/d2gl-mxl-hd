@@ -330,6 +330,8 @@ Context::Context()
 		};
 		m_lighting_pipeline = Context::createPipeline(lighting_pipeline_ci);
 		m_lighting_pipeline->setUniformMat4f("u_MVP", glm::ortho(-1.0f, 1.0f, -1.0f, 1.0f));
+		m_lighting_pipeline->setUniform1i("u_RTGI", TEXTURE_SLOT_RT); // bound by rtbridge::rayTrace
+		m_lighting_pipeline->setUniform1i("u_RTRefl", TEXTURE_SLOT_RT + 1);
 
 		PipelineCreateInfo taa_pipeline_ci = { "taa" };
 		taa_pipeline_ci.shader = g_shader_taa;
@@ -754,8 +756,45 @@ void Context::renderThread(void* context)
 						}
 					}
 
+					// Ray tracing (64-bit helper, see rt_bridge.h): shadows into the shadow masks, AO + bounced light and
+					// reflections on their own units, all at the effects resolution.
+					bool rt = false;
+					const PerspCam cam = perspCamera(gs);
+					if (RTON()) {
+						static uint64_t rt_frame = 0;
+						const bool rt_reset = rt_frame + 1 != frame_no || cmd->m_light_shift.z <= 0.0f;
+						rt_frame = frame_no;
+						const glm::uvec2 fx = fxSize(cmd->m_game_size);
+						if (ctx->m_shadow_size != fx)
+							ctx->createShadowBuffer(cmd->m_game_size);
+						const bool rt_shadows = App.rt.shadows && App.shadows.active && pl.shadowed > 0;
+						D2RTTrace t = {};
+						t.game[0] = gs.x, t.game[1] = gs.y;
+						memcpy(t.persp, &cam.p, sizeof t.persp);
+						memcpy(t.perspk, &cam.k, sizeof t.perspk);
+						t.shift[0] = shift.x, t.shift[1] = shift.y;
+						t.intensity = ctx->m_lighting_data.x, t.darkness = ctx->m_lighting_data.z;
+						t.lights = std::min(pl.count, D2RT_LIGHTS), t.shadowed = rt_shadows ? std::min(pl.shadowed, 12) : 0;
+						t.light_size = App.shadows.softness.value, t.reach2 = App.shadows.reach.value * App.shadows.reach.value;
+						t.effects = (rt_shadows ? 1u : 0u) | (App.rt.ao ? 2u : 0u) | (App.rt.gi ? 4u : 0u) | (App.rt.refl ? 8u : 0u);
+						t.ao_radius = App.rt.ao_radius.value, t.gi_reach = App.rt.gi_reach.value;
+						t.refl_length = App.rt.refl_length.value, t.gloss = App.rt.refl_gloss.value;
+						t.ao_rays = App.rt.ao_rays.value, t.gi_rays = App.rt.gi_rays.value, t.shadow_rays = App.rt.shadow_rays.value;
+						t.temporal = App.rt.accumulation.value;
+						t.detail = (float)App.rt.detail.items[App.rt.detail.selected].value;
+						for (int i = 0; i < t.lights; i++) {
+							memcpy(t.light_pos[i], &pl.u_pos[i], 16);
+							memcpy(t.light_color[i], &pl.u_color[i], 16);
+							t.light_height[i] = pl.u_height[i].x;
+						}
+						rt = rtbridge::rayTrace(glm::uvec2(cmd->m_game_size * RENDERSCALE()), fx, ctx->m_game_framebuffer->getId(), ctx->m_shadow_framebuffer->getId(), TEXTURE_SLOT_RT, t, rt_reset);
+						glBindFramebuffer(GL_FRAMEBUFFER, ctx->m_game_framebuffer->getId()); // what FrameBuffer's cache believes
+					}
+					const bool rt_shadows = rt && App.rt.shadows, rt_ao = rt && App.rt.ao, rt_gi = rt && App.rt.gi, rt_refl = rt && App.rt.refl;
+
 					FrameBuffer::setDrawBuffer(0);
 					ctx->bindPipeline(ctx->m_lighting_pipeline); // program change also resets the game pipeline blend cache
+					ctx->m_lighting_pipeline->setUniformVec4f("u_RT", { 0.0f, rt_ao ? App.rt.ao_strength.value : 0.0f, rt_gi ? App.rt.gi_strength.value : 0.0f, rt_refl ? App.rt.refl_strength.value : 0.0f });
 					ctx->m_lighting_pipeline->setUniform1i("u_BlobCount", blob_count);
 					ctx->m_lighting_pipeline->setUniform1f("u_BlobStrength", App.shadows.contact.value);
 					if (blob_count)
@@ -764,12 +803,11 @@ void Context::renderThread(void* context)
 					ctx->m_lighting_pipeline->setUniformVec4f("u_AOParams", { App.ao.contact.value, App.ao.contact_length.value, App.ao.cavity.value, App.ao.cavity_radius.value });
 					ctx->m_lighting_pipeline->setUniform1f("u_AOBlur", App.ao.blur.value);
 					const float lod = 4.0f + log2f((float)RENDERSCALE()); // ~16 game px
-					ctx->m_lighting_pipeline->setUniformVec4f("u_GI", { App.gi.active ? App.gi.strength.value : 0.0f, lod, 1.0f / (App.gi.reach.value * App.gi.reach.value), 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_GI", { App.gi.active && !rt_gi ? App.gi.strength.value : 0.0f, lod, 1.0f / (App.gi.reach.value * App.gi.reach.value), 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Depth", { App.depth.active ? 1.0f : 0.0f, (traced && App.shadows.active) ? App.shadows.strength.value : 0.0f, App.depth.thickness.value, (traced && App.shadows.active) ? (float)pl.shadowed : 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Origin", { pl.origin, 0.0f, 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Depth2", { App.shadows.softness.value, App.shadows.reach.value * App.shadows.reach.value, App.depth.fog.value, App.lighting.relief_objects.value });
 					ctx->m_lighting_pipeline->setUniform1i("u_DepthDebug", App.depth.active && App.depth.debug ? 1 : 0);
-					const PerspCam cam = perspCamera(gs);
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Persp", cam.p);
 					ctx->m_lighting_pipeline->setUniformVec4f("u_PerspK", cam.k);
 					ctx->m_lighting_pipeline->setUniformVec4f("u_POM", { App.pom.active ? App.pom.depth.value : 0.0f, 0.0f, 0.0f, 0.0f });
@@ -784,8 +822,8 @@ void Context::renderThread(void* context)
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Bloom", { App.glow.active ? App.glow.strength.value : 0.0f, App.glow.radius.value, App.glow.active ? App.glow.halos.value : 0.0f, log2f((float)RENDERSCALE()) });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Sun", { cosf(az) * cosf(el), sinf(el), sinf(az) * cosf(el), App.sun.active && d3 ? App.sun.strength.value * ctx->m_outdoor : 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Sun2", { App.sun.clouds.value, 0.0f, 0.0f, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_SSAO", { App.ssao.active && d3 ? App.ssao.strength.value : 0.0f, App.ssao.radius.value, 0.0f, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_SSR", { App.ssr.active && d3 ? App.ssr.strength.value : 0.0f, App.ssr.gloss.value, App.specular.active && d3 ? App.specular.strength.value : 0.0f, App.specular.shininess.value });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_SSAO", { App.ssao.active && d3 && !rt_ao ? App.ssao.strength.value : 0.0f, App.ssao.radius.value, 0.0f, 0.0f });
+					ctx->m_lighting_pipeline->setUniformVec4f("u_SSR", { App.ssr.active && d3 && !rt_refl ? App.ssr.strength.value : 0.0f, App.ssr.gloss.value, App.specular.active && d3 ? App.specular.strength.value : 0.0f, App.specular.shininess.value });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Haze", { App.haze.active ? App.haze.strength.value : 0.0f, App.haze.start.value, 0.0f, 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Tint", { glm::mix(glm::vec3(1.0f), ctx->m_air_tint, App.air.active ? App.air.strength.value : 0.0f), 0.0f });
 					ctx->m_lighting_pipeline->setUniformVec4f("u_Round", { App.round.active ? App.round.strength.value : 0.0f, App.round.reach.value, 0.0f, 0.0f });
@@ -803,7 +841,7 @@ void Context::renderThread(void* context)
 					}
 					// 3D shadows are soft: traced once into the shadow masks at the effects resolution (each costs ~100 height
 					// reads per light), and the full-size pass below reads them back.
-					const bool trace_pass = traced && App.shadows.active && pl.shadowed > 0;
+					const bool trace_pass = traced && App.shadows.active && pl.shadowed > 0 && !rt_shadows; // ray traced: the masks are filled
 					if (trace_pass) {
 						if (ctx->m_shadow_size != fxSize(cmd->m_game_size)) { // effects resolution changed in the menu
 							ctx->createShadowBuffer(cmd->m_game_size);
@@ -840,7 +878,7 @@ void Context::renderThread(void* context)
 					ctx->m_taa_pipeline->setUniformVec4f("u_DOF", glm::vec4(0.0f));
 					bool dlss = false;
 					if (DLSSON()) { // NVIDIA DLSS resolves the frame instead of TAA (64-bit helper, see rt_bridge.h)
-						dlss = rtbridge::process(glm::uvec2(rs), ctx->m_game_framebuffer->getId(), ctx->m_taa_framebuffer->getId(), [&] {
+						dlss = rtbridge::process(glm::uvec2(rs), fxSize(cmd->m_game_size), ctx->m_game_framebuffer->getId(), ctx->m_taa_framebuffer->getId(), [&] {
 							ctx->m_taa_pipeline->setUniformVec4f("u_DOF", { 0.0f, 0.0f, 0.0f, 2.0f }); // guides pass
 							ctx->drawQuad();
 							ctx->m_taa_pipeline->setUniformVec4f("u_DOF", glm::vec4(0.0f));

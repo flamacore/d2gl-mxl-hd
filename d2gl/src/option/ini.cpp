@@ -231,7 +231,26 @@ void saveIni()
 		"dlss5_intensity=%.3f\n"
 		"dlss5_structure=%.3f\n"
 		"dlss5_tone=%.3f\n"
-		"dlss5_scale=%d\n\n"
+		"dlss5_scale=%d\n"
+		"; rt: ray-traced lighting (needs depth; DXR GPU, d2rt.exe in the game folder). rt_detail: 1 fine, 2 normal, 4 coarse.\n"
+		"; rays per pixel: 1-4 (shadows), 1-8 (ao, gi). radius/reach/length: game px. rt_accumulation: 0.05-1 (new frame weight).\n"
+		"rt=%s\n"
+		"rt_detail=%d\n"
+		"rt_shadows=%s\n"
+		"rt_shadow_rays=%d\n"
+		"rt_ao=%s\n"
+		"rt_ao_strength=%.3f\n"
+		"rt_ao_radius=%.3f\n"
+		"rt_ao_rays=%d\n"
+		"rt_gi=%s\n"
+		"rt_gi_strength=%.3f\n"
+		"rt_gi_reach=%.3f\n"
+		"rt_gi_rays=%d\n"
+		"rt_reflections=%s\n"
+		"rt_refl_strength=%.3f\n"
+		"rt_refl_length=%.3f\n"
+		"rt_refl_gloss=%.3f\n"
+		"rt_accumulation=%.3f\n\n"
 		"; Dynamic lighting: glowing effects (spells, fire, auras) light the scene (glide only).\n"
 		"; radius: -2 (tight) to 2 (wide).\n"
 		"lighting=%s\n"
@@ -398,6 +417,23 @@ void saveIni()
 		App.dlss.nr_structure.value,
 		App.dlss.nr_tone.value,
 		App.dlss.nr_scale.value,
+		boolString(App.rt.active),
+		App.rt.detail.items[App.rt.detail.selected].value,
+		boolString(App.rt.shadows),
+		App.rt.shadow_rays.value,
+		boolString(App.rt.ao),
+		App.rt.ao_strength.value,
+		App.rt.ao_radius.value,
+		App.rt.ao_rays.value,
+		boolString(App.rt.gi),
+		App.rt.gi_strength.value,
+		App.rt.gi_reach.value,
+		App.rt.gi_rays.value,
+		boolString(App.rt.refl),
+		App.rt.refl_strength.value,
+		App.rt.refl_length.value,
+		App.rt.refl_gloss.value,
+		App.rt.accumulation.value,
 		boolString(App.lighting.active),
 		App.lighting.intensity.value,
 		App.lighting.radius.value,
@@ -613,6 +649,24 @@ void loadIni()
 		App.dlss.nr_structure.value = getFloat("Graphic", "dlss5_structure", App.dlss.nr_structure);
 		App.dlss.nr_tone.value = getFloat("Graphic", "dlss5_tone", App.dlss.nr_tone);
 		App.dlss.nr_scale.value = getInt("Graphic", "dlss5_scale", App.dlss.nr_scale.value, App.dlss.nr_scale.min, App.dlss.nr_scale.max);
+		App.rt.active = getBool("Graphic", "rt", App.rt.active);
+		const int rt_detail = getInt("Graphic", "rt_detail", App.rt.detail.items[App.rt.detail.selected].value, 1, 4);
+		App.rt.detail.selected = rt_detail >= 4 ? 2 : rt_detail >= 2 ? 1 : 0;
+		App.rt.shadows = getBool("Graphic", "rt_shadows", App.rt.shadows);
+		App.rt.shadow_rays.value = getInt("Graphic", "rt_shadow_rays", App.rt.shadow_rays.value, App.rt.shadow_rays.min, App.rt.shadow_rays.max);
+		App.rt.ao = getBool("Graphic", "rt_ao", App.rt.ao);
+		App.rt.ao_strength.value = getFloat("Graphic", "rt_ao_strength", App.rt.ao_strength);
+		App.rt.ao_radius.value = getFloat("Graphic", "rt_ao_radius", App.rt.ao_radius);
+		App.rt.ao_rays.value = getInt("Graphic", "rt_ao_rays", App.rt.ao_rays.value, App.rt.ao_rays.min, App.rt.ao_rays.max);
+		App.rt.gi = getBool("Graphic", "rt_gi", App.rt.gi);
+		App.rt.gi_strength.value = getFloat("Graphic", "rt_gi_strength", App.rt.gi_strength);
+		App.rt.gi_reach.value = getFloat("Graphic", "rt_gi_reach", App.rt.gi_reach);
+		App.rt.gi_rays.value = getInt("Graphic", "rt_gi_rays", App.rt.gi_rays.value, App.rt.gi_rays.min, App.rt.gi_rays.max);
+		App.rt.refl = getBool("Graphic", "rt_reflections", App.rt.refl);
+		App.rt.refl_strength.value = getFloat("Graphic", "rt_refl_strength", App.rt.refl_strength);
+		App.rt.refl_length.value = getFloat("Graphic", "rt_refl_length", App.rt.refl_length);
+		App.rt.refl_gloss.value = getFloat("Graphic", "rt_refl_gloss", App.rt.refl_gloss);
+		App.rt.accumulation.value = getFloat("Graphic", "rt_accumulation", App.rt.accumulation);
 
 		App.lighting.active = getBool("Graphic", "lighting", App.lighting.active);
 		App.lighting.intensity.value = getFloat("Graphic", "lighting_intensity", App.lighting.intensity);

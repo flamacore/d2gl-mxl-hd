@@ -30,7 +30,9 @@ all off for a quick before/after.
   animation smoothing between game ticks.
 - 🟩 **NVIDIA DLSS (optional, off by default):** DLAA in place of TAA, and the unofficial DLSS 5 neural rendering on top. You bring
   NVIDIA's DLLs yourself; see [NVIDIA DLSS](#nvidia-dlss-optional).
-- 🎚️ **Live settings (Ctrl+O → HD-2D tab):** every effect has its own switch and sliders, plus a master switch.
+- 💡 **Ray tracing (optional, on where supported):** shadows, ambient occlusion, one-bounce global illumination and floor reflections
+  traced with DXR through the 3D depth's scene; see [Ray tracing](#ray-tracing-optional).
+- 🎚️ **Live settings (Ctrl+O → HD-2D tab):** every effect has its own switch and sliders, plus a master switch (**Ctrl+Shift+O**).
 
 ### Before & after
 
@@ -92,7 +94,7 @@ Your existing `d2gl.ini` settings are kept; new options start at their defaults 
 ## Settings
 
 Everything is on the **HD-2D** tab of the in-game menu (**Ctrl+O**). The **HD-2D Effects** checkbox at the top is a master switch:
-it parks every effect without losing your settings, for a quick comparison.
+it parks every effect without losing your settings, for a quick comparison. **Ctrl+Shift+O** flips it in game without opening the menu.
 
 | Section | What you can change |
 |---|---|
@@ -100,9 +102,10 @@ it parks every effect without losing your settings, for a quick comparison.
 | Parallax Depth | on/off, bump depth |
 | Depth of Field | on/off, blur, focus range |
 | Sprite Filter | on/off, strength, edge threshold, steering kernel or xBR |
-| Effects Resolution | top of the tab: the resolution the costly effects (traced shadows) are worked out at, 25-100% of the render size |
+| Effects Resolution | top of the tab: the resolution the costly effects (traced shadows, ray tracing) are worked out at, 25-100% of the render size |
 | Temporal Anti-Aliasing | on/off, weight of each new frame |
 | NVIDIA DLSS | Off or DLAA; DLSS 5 (unofficial): detail and colour strength, highlight guard, style, model preset, intensity, local structure, local tone, model resolution |
+| Ray Tracing | on/off, scene detail, accumulation; shadows (rays); ambient occlusion (strength, radius, rays); global illumination (strength, reach, rays); reflections (strength, length, roughness) |
 | Animation Smoothing | on/off |
 | Dynamic Lighting | intensity, reach, darkness, flicker calming, spell brightness |
 | Surface Relief | floors; walls and characters |
@@ -154,6 +157,25 @@ picture back. It starts only when you turn DLSS on and quits with the game.
 4. In game: **Ctrl+O → HD-2D → NVIDIA DLSS**. The line under the settings says whether DLSS and DLSS 5 are running, or what's
    missing. Problems are written to `d2rt.log` in the game folder.
 
+## Ray tracing (optional)
+
+On by default; without the requirements it stays off by itself and the screen-space effects are used. It needs **3D Depth** on, a GPU with DirectX ray tracing (DXR 1.1: NVIDIA RTX, AMD RX 6000 or newer, Intel Arc)
+and `d2rt.exe` next to `glide3x.dll` (the same helper as DLSS; no NVIDIA DLLs needed for ray tracing).
+
+The scene is the one 3D Depth already builds: every pixel's height above the ground, so characters and props stand as upright
+cards and walls as planes. Each frame the helper turns that into triangles and traces real rays against them at the Effects
+Resolution:
+
+- **Shadows** for the lights that get Light Shadows (its strength and softness apply), in place of the height-buffer tracing.
+- **Ambient occlusion** from rays over each surface, in place of Depth AO.
+- **Global illumination**: one bounce of what the rays hit (the game's own lighting there, the dynamic lights, glowing things),
+  tinted by the surface, in place of Bounced Light.
+- **Reflections** on floors, of whatever stands in the scene, in place of Screen-Space Reflections.
+
+Rays are few per pixel and averaged over frames (Accumulation) and smoothed across each surface. It is heavy: lower the Effects
+Resolution or the rays first, or use a coarser Scene detail. Anything off screen isn't in the scene, so it casts and reflects
+nothing.
+
 ## Known limitations
 
 - **Glide only.** DDraw mode runs plain D2GL.
@@ -182,9 +204,10 @@ the finished world image before the HUD is drawn.
 To build it yourself: Visual Studio 2022, open `d2gl.sln`, build **Release | Win32**. After editing shaders, run
 `python tools/glsl2h.py glide lighting taa` to regenerate the embedded headers.
 
-DLSS runs in `d2rt/`, a separate 64-bit program (MIT) that the game talks to through shared memory and shared GPU images. To build
-it, get the [DLSS SDK](https://github.com/NVIDIA/DLSS), set `DLSS_SDK` to its folder and run `d2rt\build.bat` from a normal command
-prompt (it finds Visual Studio itself).
+DLSS and ray tracing run in `d2rt/`, a separate 64-bit program (MIT) that the game talks to through shared memory and shared GPU
+images. To build it, get the [DLSS SDK](https://github.com/NVIDIA/DLSS), set `DLSS_SDK` to its folder and run `d2rt\build.bat` from a
+normal command prompt (it finds Visual Studio itself, and compiles the ray tracing shaders in `rt.hlsl` with the Windows SDK's
+`dxc`).
 
 ## Credits & legal
 

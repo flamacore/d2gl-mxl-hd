@@ -61,6 +61,9 @@ uniform vec4 u_Sun;                 // xyz: world direction toward the sun/moon,
 uniform vec4 u_Sun2;                // x: cloud shadows (0..1)
 uniform vec4 u_SSAO;                // depth ambient occlusion: x strength (0 off), y radius (game px)
 uniform vec4 u_SSR;                 // x: reflection strength (0 off), y: dry floor gloss, z: specular strength (0 off), w: shininess
+uniform vec4 u_RT;                  // ray traced (rt_bridge): y AO, z bounced light, w floor reflection strength (0 off)
+uniform sampler2D u_RTGI;           // rgb bounced light, a AO (effects size, upright rows)
+uniform sampler2D u_RTRefl;         // rgb reflected light, a how much the ray hit (fades with length)
 uniform vec4 u_Haze;                // x: distance haze strength (0 off), y: start (0 bottom of the screen, 1 top)
 uniform vec4 u_Rim;                 // x: rim light strength on characters (0 off), y: width (game px)
 uniform vec4 u_Tint;                // rgb: air color of the act (mist and haze), w: unused
@@ -536,6 +539,14 @@ void main()
 		ao = 1.0 - (1.0 - ao) * (1.0 - min(sum_a / 8.0 * 2.5, 1.0) * u_SSAO.x);
 	}
 
+	// Ray traced: occlusion over the hemisphere, one bounce of what the rays hit (in Depth AO's and Bounced Light's place).
+	vec2 ruv = vec2(v_TexCoord.x, 1.0 - v_TexCoord.y); // the ray-traced images are upright
+	if (u_RT.y > 0.0 || u_RT.z > 0.0) {
+		vec4 g = texture(u_RTGI, ruv);
+		ao = 1.0 - (1.0 - ao) * (1.0 - clamp(g.a, 0.0, 1.0) * u_RT.y);
+		lit += albedo * g.rgb * (0.6 * u_RT.z) * (1.0 - emitter);
+	}
+
 	// wet ground: darker, but light pools keep more (sheen)
 	vec3 color = (base * (1.0 - wet * u_Wet.y) + lit * (1.0 - wet * u_Wet.y * 0.5)) * (1.0 - ao);
 	color += refl * wet * u_Wet.z * 1.5; // the water reflects the light itself, not the ground's color
@@ -564,6 +575,11 @@ void main()
 				break;
 			}
 		}
+	}
+	if (u_RT.w > 0.0 && kind == 0 && receiver > 0.5) { // ray-traced floor reflections (in the screen-space ones' place)
+		vec4 r = texture(u_RTRefl, ruv);
+		float gloss = clamp(max(max(wet, u_SSR.y), water * 1.5), 0.0, 1.0);
+		color = mix(color, r.rgb, clamp(r.a * u_RT.w * mix(0.4, 1.0, gloss), 0.0, 0.85) * (1.0 - emitter));
 	}
 	if (u_Depth.x > 0.0) // depth darkening: the far half of the screen fades toward black (lights keep some)
 		color *= 1.0 - u_Depth2.z * smoothstep(0.0, 1.0, far) * (1.0 - 0.5 * emitter);

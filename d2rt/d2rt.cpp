@@ -1,10 +1,13 @@
 #include <cstdarg>
-/* d2rt.exe: 64-bit DLSS helper for D2GL HD-2D (see d2rt_shared.h for the protocol).
+/* d2rt.exe: 64-bit DLSS and ray tracing helper for D2GL HD-2D (see d2rt_shared.h for the protocol).
  *
  * glide3x.dll starts it from the game folder with the game's process id. It works on images the game shares with it:
- * DLSS Super Resolution (DLAA: anti-aliasing at the render size) on the lit world, then optionally the unofficial
- * DLSS 5 neural rendering model. Needs NVIDIA's DLLs next to it, supplied by the player: nvngx_dlss.dll (DLSS) and
- * nvngx_dlssnr.dll (DLSS 5, RTX 50 officially). Logs to d2rt.log.
+ * - ray tracing (DXR 1.1 inline ray queries, rt.hlsl): shadows, ambient occlusion, bounced light and reflections
+ *   traced against the game's height buffer, before the game's lighting pass;
+ * - DLSS Super Resolution (DLAA: anti-aliasing at the render size) on the lit world, then optionally the unofficial
+ *   DLSS 5 neural rendering model. Needs NVIDIA's DLLs next to it, supplied by the player: nvngx_dlss.dll (DLSS) and
+ *   nvngx_dlssnr.dll (DLSS 5, RTX 50 officially).
+ * Logs to d2rt.log.
  *
  * MIT licence (see LICENSE in this folder). */
 #define WIN32_LEAN_AND_MEAN
@@ -21,6 +24,9 @@
 #include "nvsdk_ngx_helpers.h" // NVIDIA DLSS SDK (include dir + nvsdk_ngx_s.lib on the build line)
 #include "nvsdk_ngx_helpers_d3d.h"
 #include "d2rt_shared.h"
+#include "rt_grid.h" // rt.hlsl compiled by build.bat (dxc)
+#include "rt_trace.h"
+#include "rt_resolve.h"
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "d3dcompiler.lib")
@@ -75,9 +81,9 @@ static ComPtr<ID3D12DescriptorHeap> srvHeap, rtvHeap;
 static UINT srvInc, rtvInc;
 static HANDLE fenceEvent;
 
-static ComPtr<ID3D12Resource> img[D2RT_IMAGES], src[D2RT_OUT]; // src: the shared input buffers, copied into img each frame
+static ComPtr<ID3D12Resource> img[D2RT_IMAGES], src[D2RT_INPUTS]; // src: the shared input buffers, copied into img each frame
 static ComPtr<ID3D12Fence> fence;
-static UINT W, H;
+static UINT W, H, FW, FH; // render size, effects size
 static uint32_t gen;
 
 static void transition(ID3D12Resource* r, D3D12_RESOURCE_STATES a, D3D12_RESOURCE_STATES b)
@@ -88,7 +94,7 @@ static void transition(ID3D12Resource* r, D3D12_RESOURCE_STATES a, D3D12_RESOURC
 	br.Transition = { r, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, a, b };
 	cl->ResourceBarrier(1, &br);
 }
-static void uav_barrier(ID3D12Resource* r)
+static void uav_barrier(ID3D12Resource* r) // nullptr: all UAV writes
 {
 	D3D12_RESOURCE_BARRIER br{};
 	br.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
@@ -105,6 +111,16 @@ static ComPtr<ID3D12Resource> texture2d(UINT w, UINT h, DXGI_FORMAT f, D3D12_RES
 	CHECK(dev->CreateCommittedResource(&hp, shared ? D3D12_HEAP_FLAG_SHARED : D3D12_HEAP_FLAG_NONE, &rd, s, nullptr, IID_PPV_ARGS(&r)));
 	return r;
 }
+static ComPtr<ID3D12Resource> buffer(UINT64 size, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_STATES s, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE)
+{
+	D3D12_HEAP_PROPERTIES hp{ heap };
+	D3D12_RESOURCE_DESC bd{};
+	bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER, bd.Width = std::max<UINT64>(size, 256), bd.Height = 1, bd.DepthOrArraySize = 1, bd.MipLevels = 1;
+	bd.SampleDesc.Count = 1, bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR, bd.Flags = flags;
+	ComPtr<ID3D12Resource> r;
+	CHECK(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, s, nullptr, IID_PPV_ARGS(&r)));
+	return r;
+}
 static D3D12_GPU_DESCRIPTOR_HANDLE gpu_desc(UINT i)
 {
 	auto h = srvHeap->GetGPUDescriptorHandleForHeapStart();
@@ -118,6 +134,14 @@ static void make_srv(ID3D12Resource* r, UINT i, DXGI_FORMAT f)
 	auto h = srvHeap->GetCPUDescriptorHandleForHeapStart();
 	h.ptr += (UINT64)i * srvInc;
 	dev->CreateShaderResourceView(r, &d, h);
+}
+static void make_uav(ID3D12Resource* r, UINT i)
+{
+	D3D12_UNORDERED_ACCESS_VIEW_DESC d{};
+	d.Format = r->GetDesc().Format, d.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+	auto h = srvHeap->GetCPUDescriptorHandleForHeapStart();
+	h.ptr += (UINT64)i * srvInc;
+	dev->CreateUnorderedAccessView(r, nullptr, &d, h);
 }
 static D3D12_CPU_DESCRIPTOR_HANDLE rtv(UINT i)
 {
@@ -159,7 +183,7 @@ static void init_device()
 		CHECK(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&a)));
 	CHECK(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc[0].Get(), nullptr, IID_PPV_ARGS(&cl)));
 	cl->Close();
-	D3D12_DESCRIPTOR_HEAP_DESC hd{ D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 64, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE };
+	D3D12_DESCRIPTOR_HEAP_DESC hd{ D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 128, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE };
 	CHECK(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&srvHeap)));
 	D3D12_DESCRIPTOR_HEAP_DESC rd{ D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2 };
 	CHECK(dev->CreateDescriptorHeap(&rd, IID_PPV_ARGS(&rtvHeap)));
@@ -466,6 +490,199 @@ static void nr_pass(const D2RTFrame& f, bool reset, UINT tbl)
 	transition(nrIn.Get(), SR, D3D12_RESOURCE_STATE_COPY_DEST);
 }
 
+// ---------------------------------------------------------------- ray tracing (DXR 1.1 inline ray queries)
+// The scene is a triangle grid made from the game's height buffer each frame (rt.hlsl: grid), one bottom-level
+// structure rebuilt for speed, one instance. History textures ping-pong between frames.
+static ComPtr<ID3D12Device5> dev5;
+static ComPtr<ID3D12GraphicsCommandList4> cl4;
+static bool rtAvail, rtFresh;
+static ComPtr<ID3D12RootSignature> rtRoot;
+static ComPtr<ID3D12PipelineState> rtGrid, rtTrace, rtResolve;
+static ComPtr<ID3D12Resource> rtHist[2][6], rtVerts, rtBlas, rtTlas, rtScratch, rtInst, rtConsts[FRAMES];
+static UINT rtPing, rtDetail, rtCells[2];
+enum { RT_TABLE = 64, RT_TABLE_SIZE = 21 }; // two descriptor tables (ping, pong), after the DLSS 5 ones
+struct RTConsts { float fx[2]; uint32_t cells[2]; uint32_t frame, reset, pad0, pad1; D2RTTrace rt; }; // = rt.hlsl Consts
+
+static void rt_init()
+{
+	D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5{};
+	if (FAILED(dev.As(&dev5)) || FAILED(cl.As(&cl4)) || FAILED(dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof o5)) || o5.RaytracingTier < D3D12_RAYTRACING_TIER_1_1) {
+		logf("ray tracing: no DXR 1.1 on this GPU / driver\n");
+		return;
+	}
+	D3D12_DESCRIPTOR_RANGE ranges[2] = { { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 10, 1, 0, 0 }, { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 11, 1, 0, 10 } };
+	D3D12_ROOT_PARAMETER rp[5]{};
+	rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV, rp[0].Descriptor = { 0, 0 };  // t0 scene
+	rp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV, rp[1].Descriptor = { 11, 0 }; // t11 grid vertices
+	rp[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV, rp[2].Descriptor = { 12, 0 }; // t12 constants
+	rp[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV, rp[3].Descriptor = { 0, 0 };  // u0 grid vertices
+	rp[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE, rp[4].DescriptorTable = { 2, ranges };
+	D3D12_STATIC_SAMPLER_DESC lin{ D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+		0, 1, D3D12_COMPARISON_FUNC_NEVER, D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE, 0, 0, 0, 0, D3D12_SHADER_VISIBILITY_ALL };
+	D3D12_ROOT_SIGNATURE_DESC rs{ 5, rp, 1, &lin, D3D12_ROOT_SIGNATURE_FLAG_NONE };
+	ComPtr<ID3DBlob> blob, err;
+	CHECK(D3D12SerializeRootSignature(&rs, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err));
+	CHECK(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rtRoot)));
+	auto pso = [](const unsigned char* code, size_t size, ComPtr<ID3D12PipelineState>& out) {
+		D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
+		d.pRootSignature = rtRoot.Get(), d.CS = { code, size };
+		return SUCCEEDED(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(&out)));
+	};
+	if (!pso(g_rt_grid, sizeof g_rt_grid, rtGrid) || !pso(g_rt_trace, sizeof g_rt_trace, rtTrace) || !pso(g_rt_resolve, sizeof g_rt_resolve, rtResolve)) {
+		logf("ray tracing: shaders rejected by the driver\n");
+		return;
+	}
+	for (auto& c : rtConsts)
+		c = buffer(sizeof(RTConsts), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+	rtAvail = true;
+	logf("ray tracing: available\n");
+}
+
+static D3D12_RAYTRACING_GEOMETRY_DESC rt_geometry()
+{
+	D3D12_RAYTRACING_GEOMETRY_DESC g{};
+	g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES, g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+	g.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+	g.Triangles.VertexCount = rtCells[0] * rtCells[1] * 6;
+	g.Triangles.VertexBuffer = { rtVerts ? rtVerts->GetGPUVirtualAddress() : 0, 12 };
+	return g;
+}
+static D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS rt_inputs(bool top, const D3D12_RAYTRACING_GEOMETRY_DESC* g)
+{
+	D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in{};
+	in.Type = top ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+	in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+	in.NumDescs = 1, in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+	if (top)
+		in.InstanceDescs = rtInst ? rtInst->GetGPUVirtualAddress() : 0;
+	else
+		in.pGeometryDescs = g;
+	return in;
+}
+
+// Grid vertices and acceleration structures for cells of c effects px.
+static void rt_alloc(UINT c)
+{
+	Busy busy;
+	const ULONGLONG t0 = GetTickCount64();
+	gpu_flush();
+	rtDetail = c, rtCells[0] = (FW + c - 1) / c, rtCells[1] = (FH + c - 1) / c;
+	rtVerts = buffer((UINT64)rtCells[0] * rtCells[1] * 72, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+	rtInst = buffer(sizeof(D3D12_RAYTRACING_INSTANCE_DESC), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+	const auto g = rt_geometry();
+	const auto bin = rt_inputs(false, &g), tin = rt_inputs(true, nullptr);
+	D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO bi{}, ti{};
+	dev5->GetRaytracingAccelerationStructurePrebuildInfo(&bin, &bi);
+	dev5->GetRaytracingAccelerationStructurePrebuildInfo(&tin, &ti);
+	const auto AS = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+	rtBlas = buffer(bi.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT, AS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+	rtTlas = buffer(ti.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT, AS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+	rtScratch = buffer(std::max(bi.ScratchDataSizeInBytes, ti.ScratchDataSizeInBytes), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+	D3D12_RAYTRACING_INSTANCE_DESC inst{};
+	inst.Transform[0][0] = inst.Transform[1][1] = inst.Transform[2][2] = 1.0f;
+	inst.InstanceMask = 0xFF, inst.AccelerationStructure = rtBlas->GetGPUVirtualAddress();
+	void* p;
+	CHECK(rtInst->Map(0, nullptr, &p));
+	memcpy(p, &inst, sizeof inst);
+	rtInst->Unmap(0, nullptr);
+	logf("ray tracing: grid %ux%u (%.0f MB, %llu ms)\n", rtCells[0], rtCells[1], (rtCells[0] * rtCells[1] * 72.0 + bi.ResultDataMaxSizeInBytes + rtScratch->GetDesc().Width) / 1048576.0, GetTickCount64() - t0);
+}
+
+// History textures and the descriptor tables, for new images.
+static void rt_images()
+{
+	rtDetail = 0, rtFresh = true;
+	if (!rtAvail)
+		return;
+	for (auto& set : rtHist)
+		for (auto& t : set)
+			t = texture2d(FW, FH, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+	for (UINT p = 0; p < 2; p++) {
+		const UINT t = RT_TABLE + p * RT_TABLE_SIZE;
+		for (UINT i = 0; i < 4; i++) // t1..t4: height, albedo, scene, emission
+			make_srv(img[D2RT_HEIGHT + i].Get(), t + i, img[D2RT_HEIGHT + i]->GetDesc().Format);
+		for (UINT i = 0; i < 6; i++) {
+			make_srv(rtHist[p ^ 1][i].Get(), t + 4 + i, DXGI_FORMAT_R16G16B16A16_FLOAT); // t5..t10: last frame
+			make_uav(rtHist[p][i].Get(), t + 10 + i);                                     // u1..u6: this frame
+		}
+		for (UINT i = 0; i < 5; i++) // u7..u11: what the game reads
+			make_uav(img[D2RT_SHADOW0 + i].Get(), t + 16 + i);
+	}
+}
+
+static void copy_inputs(int from, int to) // the game's pictures: shared buffers -> textures
+{
+	for (int i = from; i < to; i++) {
+		const auto d = img[i]->GetDesc();
+		D3D12_TEXTURE_COPY_LOCATION dst{ img[i].Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX }, from{ src[i].Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT };
+		from.PlacedFootprint.Footprint = { d.Format, (UINT)d.Width, d.Height, 1, D2RT_PITCH(d.Width, D2RT_BPP[i]) };
+		transition(img[i].Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+		cl->CopyTextureRegion(&dst, 0, 0, 0, &from, nullptr);
+		transition(img[i].Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+	}
+}
+
+static void frame_trace(const D2RTFrame& f, UINT a)
+{
+	copy_inputs(D2RT_HEIGHT, D2RT_INPUTS);
+	if (!rtAvail)
+		return; // the game checks the status bit; nothing to do
+	const UINT c = f.rt.detail >= 4.0f ? 4 : f.rt.detail >= 2.0f ? 2 : 1;
+	if (c != rtDetail)
+		rt_alloc(c);
+	const RTConsts k{ { (float)FW, (float)FH }, { rtCells[0], rtCells[1] }, f.frame, (f.reset || rtFresh) ? 1u : 0u, 0, 0, f.rt };
+	void* p;
+	CHECK(rtConsts[a]->Map(0, nullptr, &p));
+	memcpy(p, &k, sizeof k);
+	rtConsts[a]->Unmap(0, nullptr);
+
+	const auto SR = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, UA = D3D12_RESOURCE_STATE_UNORDERED_ACCESS, CO = D3D12_RESOURCE_STATE_COMMON;
+	const UINT ping = rtPing, pong = ping ^ 1; // write ping, read pong (last frame)
+	for (int i = D2RT_HEIGHT; i < D2RT_INPUTS; i++)
+		transition(img[i].Get(), CO, SR);
+	for (auto& t : rtHist[pong])
+		transition(t.Get(), UA, SR);
+	ID3D12DescriptorHeap* heaps[] = { srvHeap.Get() };
+	cl->SetDescriptorHeaps(1, heaps);
+	cl->SetComputeRootSignature(rtRoot.Get());
+	cl->SetComputeRootShaderResourceView(0, rtTlas->GetGPUVirtualAddress());
+	cl->SetComputeRootShaderResourceView(1, rtVerts->GetGPUVirtualAddress());
+	cl->SetComputeRootShaderResourceView(2, rtConsts[a]->GetGPUVirtualAddress());
+	cl->SetComputeRootUnorderedAccessView(3, rtVerts->GetGPUVirtualAddress());
+	cl->SetComputeRootDescriptorTable(4, gpu_desc(RT_TABLE + ping * RT_TABLE_SIZE));
+	cl->SetPipelineState(rtGrid.Get());
+	cl->Dispatch((rtCells[0] + 7) / 8, (rtCells[1] + 7) / 8, 1);
+	transition(rtVerts.Get(), UA, SR);
+
+	const auto g = rt_geometry();
+	D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC b{};
+	b.DestAccelerationStructureData = rtBlas->GetGPUVirtualAddress(), b.ScratchAccelerationStructureData = rtScratch->GetGPUVirtualAddress();
+	b.Inputs = rt_inputs(false, &g);
+	cl4->BuildRaytracingAccelerationStructure(&b, 0, nullptr);
+	uav_barrier(nullptr); // the bottom level is done, the scratch free again
+	b.DestAccelerationStructureData = rtTlas->GetGPUVirtualAddress();
+	b.Inputs = rt_inputs(true, nullptr);
+	cl4->BuildRaytracingAccelerationStructure(&b, 0, nullptr);
+	uav_barrier(nullptr);
+
+	cl->SetPipelineState(rtTrace.Get());
+	cl->Dispatch((FW + 7) / 8, (FH + 7) / 8, 1);
+	uav_barrier(nullptr);
+	for (int i = D2RT_SHADOW0; i < D2RT_IMAGES; i++)
+		transition(img[i].Get(), CO, UA);
+	cl->SetPipelineState(rtResolve.Get());
+	cl->Dispatch((FW + 7) / 8, (FH + 7) / 8, 1);
+	uav_barrier(nullptr);
+	for (int i = D2RT_SHADOW0; i < D2RT_IMAGES; i++)
+		transition(img[i].Get(), UA, CO);
+	transition(rtVerts.Get(), SR, UA);
+	for (auto& t : rtHist[pong])
+		transition(t.Get(), SR, UA);
+	for (int i = D2RT_HEIGHT; i < D2RT_INPUTS; i++)
+		transition(img[i].Get(), SR, CO);
+	rtPing = pong, rtFresh = false;
+}
+
 // ---------------------------------------------------------------- shared images
 static HANDLE gameProc;
 static uint64_t give(ID3D12DeviceChild* obj) // a shared NT handle to obj, in the game process
@@ -485,19 +702,21 @@ static void make_images()
 	for (auto& i : img)
 		i.Reset();
 	fence.Reset();
-	gen = sh->req_gen, W = sh->req_w, H = sh->req_h;
-	const DXGI_FORMAT fmt[D2RT_IMAGES] = { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM };
+	gen = sh->req_gen, W = sh->req_w, H = sh->req_h, FW = std::max((UINT)sh->req_fx_w, 8u), FH = std::max((UINT)sh->req_fx_h, 8u);
+	const auto RGBA8 = DXGI_FORMAT_R8G8B8A8_UNORM, RG16F = DXGI_FORMAT_R16G16_FLOAT, RGBA16F = DXGI_FORMAT_R16G16B16A16_FLOAT;
+	const DXGI_FORMAT fmt[D2RT_IMAGES] = { RGBA8, DXGI_FORMAT_R32_FLOAT, RG16F, RG16F, RGBA8, RGBA8, RGBA16F, RGBA8, RGBA8, RGBA8, RGBA8, RGBA16F, RGBA16F };
 	for (auto& s : src)
 		s.Reset();
 	for (int i = 0; i < D2RT_IMAGES; i++) {
-		const bool out = i == D2RT_OUT;
-		img[i] = texture2d(W, H, fmt[i], D3D12_RESOURCE_STATE_COMMON,
-			out ? D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE, out);
+		const bool out = i >= D2RT_INPUTS;
+		const UINT w = D2RT_IS_FX[i] ? FW : W, h = D2RT_IS_FX[i] ? FH : H;
+		img[i] = texture2d(w, h, fmt[i], D3D12_RESOURCE_STATE_COMMON,
+			out ? D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | (i == D2RT_OUT ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE) : D3D12_RESOURCE_FLAG_NONE, out);
 		ID3D12Resource* shared = img[i].Get();
 		if (!out) {
 			D3D12_HEAP_PROPERTIES hp{ D3D12_HEAP_TYPE_DEFAULT };
 			D3D12_RESOURCE_DESC bd{};
-			bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER, bd.Width = (UINT64)D2RT_PITCH(W) * H, bd.Height = 1, bd.DepthOrArraySize = 1, bd.MipLevels = 1;
+			bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER, bd.Width = (UINT64)D2RT_PITCH(w, D2RT_BPP[i]) * h, bd.Height = 1, bd.DepthOrArraySize = 1, bd.MipLevels = 1;
 			bd.SampleDesc.Count = 1, bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 			CHECK(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_SHARED, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&src[i])));
 			shared = src[i].Get();
@@ -511,30 +730,19 @@ static void make_images()
 	nrOut = texture2d(W, H, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
 	nrSmall = texture2d(W, H, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
 	dev->CreateRenderTargetView(nrSmall.Get(), nullptr, rtv(RTV_NRSMALL));
+	rt_images();
 	CHECK(dev->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&fence)));
 	sh->handle[D2RT_IMAGES] = give(fence.Get());
 	std::fill(std::begin(alloc_done), std::end(alloc_done), 0ull);
 	sh->ready_gen = gen;
-	logf("images %ux%u (generation %u)\n", W, H, gen);
+	logf("images %ux%u, effects %ux%u (generation %u)\n", W, H, FW, FH, gen);
 }
 
-// ---------------------------------------------------------------- one frame
-static void frame(uint32_t n)
+// ---------------------------------------------------------------- one request
+static void frame_present(const D2RTFrame& f, UINT a) // DLSS on the lit world
 {
-	const D2RTFrame f = sh->slot[n % D2RT_SLOTS];
-	const UINT a = n % FRAMES;
-	wait_fence(alloc_done[a]);
-	CHECK(alloc[a]->Reset());
-	CHECK(cl->Reset(alloc[a].Get(), nullptr));
-
 	ID3D12Resource *color = img[D2RT_COLOR].Get(), *depth = img[D2RT_DEPTH].Get(), *motion = img[D2RT_MOTION].Get(), *out = img[D2RT_OUT].Get();
-	for (int i = 0; i < D2RT_OUT; i++) { // the game's pictures: shared buffers -> textures
-		D3D12_TEXTURE_COPY_LOCATION dst{ img[i].Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX }, from{ src[i].Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT };
-		from.PlacedFootprint.Footprint = { img[i]->GetDesc().Format, W, H, 1, D2RT_PITCH(W) };
-		transition(img[i].Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
-		cl->CopyTextureRegion(&dst, 0, 0, 0, &from, nullptr);
-		transition(img[i].Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
-	}
+	copy_inputs(D2RT_COLOR, D2RT_HEIGHT);
 	bool done = false;
 	if (f.dlss && dlss_ready()) {
 		const auto SR = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -567,6 +775,19 @@ static void frame(uint32_t n)
 	if (f.dlss5 && nr_load() && nr_ready(f))
 		nr_pass(f, f.reset, a * 8);
 	transition(out, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON);
+}
+
+static void frame(uint32_t n)
+{
+	const D2RTFrame f = sh->slot[n % D2RT_SLOTS];
+	const UINT a = n % FRAMES;
+	wait_fence(alloc_done[a]);
+	CHECK(alloc[a]->Reset());
+	CHECK(cl->Reset(alloc[a].Get(), nullptr));
+	if (f.kind == D2RT_TRACE)
+		frame_trace(f, a);
+	else
+		frame_present(f, a);
 	CHECK(cl->Close());
 
 	CHECK(queue->Wait(fence.Get(), 2ull * n - 1)); // the game's inputs are written
@@ -601,7 +822,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
 
 	init_device();
 	ngx_init();
-	status(D2RT_OK_DEVICE | (dlssAvail ? D2RT_OK_DLSS : 0), dlssAvail ? "DLSS ready" : "DLSS unavailable: put nvngx_dlss.dll in the game folder");
+	rt_init();
+	status(D2RT_OK_DEVICE | (dlssAvail ? D2RT_OK_DLSS : 0) | (rtAvail ? D2RT_OK_RT : 0), dlssAvail ? "DLSS ready" : "DLSS unavailable: put nvngx_dlss.dll in the game folder");
 
 	uint32_t last = sh->submitted;
 	HANDLE waits[2] = { go, game };
@@ -614,7 +836,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
 		const uint32_t n = sh->submitted;
 		if (n != last && fence) {
 			last = n;
+			const ULONGLONG t0 = GetTickCount64();
 			frame(n);
+			if (GetTickCount64() - t0 > 100)
+				logf("request %u (%s) took %llu ms\n", n, sh->slot[n % D2RT_SLOTS].kind == D2RT_TRACE ? "trace" : "present", GetTickCount64() - t0);
 			sh->acked = n;
 			SetEvent(ack);
 		}

@@ -1,6 +1,5 @@
 #include "pch.h"
 #include "rt_bridge.h"
-#include "../../../d2rt/d2rt_shared.h"
 
 namespace d2gl::rtbridge {
 
@@ -10,11 +9,13 @@ static bool s_dead = false;
 static std::string s_status = "Off";
 static uint32_t s_frame = 0;
 
+enum { OUTPUTS = D2RT_IMAGES - D2RT_INPUTS, STAGED = D2RT_INPUTS - D2RT_HEIGHT };
 static struct { // the imported images of one generation
 	uint32_t gen = 0;
-	glm::uvec2 size = { 0, 0 };
-	GLuint mem[D2RT_IMAGES] = {}, buf[D2RT_OUT] = {}, out = 0, sem = 0; // inputs: shared buffers, out: shared texture
-	GLuint guides[3] = {}, guides_fbo = 0, flip_fbo = 0, out_fbo = 0;    // our own depth, motion and upright colour
+	glm::uvec2 size = { 0, 0 }, fx = { 0, 0 }; // render size, effects size
+	GLuint mem[D2RT_IMAGES] = {}, buf[D2RT_INPUTS] = {}, tex[OUTPUTS] = {}, sem = 0; // inputs: shared buffers, outputs: shared textures
+	GLuint guides[3] = {}, guides_fbo = 0, flip_fbo = 0, out_fbo = 0;             // DLSS: our own depth, motion and upright colour
+	GLuint staged[STAGED] = {}, staged_fbo[STAGED] = {}, shadow_fbo = 0;          // ray tracing: inputs at the effects size, the 3 masks
 } s_img;
 
 const char* status()
@@ -24,15 +25,27 @@ const char* status()
 	return s_status.c_str();
 }
 
+const char* rtStatus()
+{
+	if (s_dead || !s_sh)
+		return status();
+	if (!(s_sh->status & D2RT_OK_DEVICE))
+		return "Starting...";
+	return (s_sh->status & D2RT_OK_RT) ? "Running" : "Not available: needs a GPU and driver with DXR 1.1 (see d2rt.log)";
+}
+
 static void dropImages()
 {
 	if (s_img.gen) {
 		glDeleteFramebuffers(1, &s_img.guides_fbo);
 		glDeleteFramebuffers(1, &s_img.out_fbo);
 		glDeleteFramebuffers(1, &s_img.flip_fbo);
+		glDeleteFramebuffers(1, &s_img.shadow_fbo);
+		glDeleteFramebuffers(STAGED, s_img.staged_fbo);
 		glDeleteTextures(3, s_img.guides);
-		glDeleteTextures(1, &s_img.out);
-		glDeleteBuffers(D2RT_OUT, s_img.buf);
+		glDeleteTextures(STAGED, s_img.staged);
+		glDeleteTextures(OUTPUTS, s_img.tex);
+		glDeleteBuffers(D2RT_INPUTS, s_img.buf);
 		glDeleteMemoryObjectsEXT(D2RT_IMAGES, s_img.mem);
 		glDeleteSemaphoresEXT(1, &s_img.sem);
 	}
@@ -91,12 +104,20 @@ static bool start()
 	return true;
 }
 
+static glm::uvec2 sizeOf(int i) { return D2RT_IS_FX[i] ? s_img.fx : s_img.size; }
+
 static bool importImages()
 {
 	dropImages();
-	const uint32_t gen = s_sh->ready_gen, w = s_sh->req_w, h = s_sh->req_h;
+	const uint32_t gen = s_sh->ready_gen;
+	s_img.size = { s_sh->req_w, s_sh->req_h };
+	s_img.fx = { std::max((uint32_t)s_sh->req_fx_w, 8u), std::max((uint32_t)s_sh->req_fx_h, 8u) };
+	GLint bound = 0; // Texture's bind cache believes its own texture is in the active slot: put it back after
+	glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
 	glCreateMemoryObjectsEXT(D2RT_IMAGES, s_img.mem);
-	glGenBuffers(D2RT_OUT, s_img.buf);
+	glGenBuffers(D2RT_INPUTS, s_img.buf);
+	glGenTextures(OUTPUTS, s_img.tex);
+	const GLenum out_fmt[OUTPUTS] = { GL_RGBA8, GL_RGBA8, GL_RGBA8, GL_RGBA8, GL_RGBA16F, GL_RGBA16F };
 	for (int i = 0; i < D2RT_IMAGES; i++) {
 		const HANDLE nt = (HANDLE)(uintptr_t)s_sh->handle[i];
 		GLint dedicated = GL_TRUE;
@@ -105,24 +126,33 @@ static bool importImages()
 		if (const GLenum e = glGetError())
 			trace_log("d2rt: import of image %d failed (gl error %x, %llu bytes)", i, e, (unsigned long long)s_sh->image_bytes[i]);
 		CloseHandle(nt); // importing an NT handle doesn't take it over
-		if (i < D2RT_OUT) {
+		const glm::uvec2 s = sizeOf(i);
+		if (i < D2RT_INPUTS) {
 			glBindBuffer(GL_PIXEL_PACK_BUFFER, s_img.buf[i]);
-			glBufferStorageMemEXT(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)D2RT_PITCH(w) * h, s_img.mem[i], 0);
-			if (const GLenum e = glGetError())
-				trace_log("d2rt: storage of image %d failed (gl error %x)", i, e);
+			glBufferStorageMemEXT(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)D2RT_PITCH(s.x, D2RT_BPP[i]) * s.y, s_img.mem[i], 0);
+		} else {
+			glBindTexture(GL_TEXTURE_2D, s_img.tex[i - D2RT_INPUTS]);
+			glTexStorageMem2DEXT(GL_TEXTURE_2D, 1, out_fmt[i - D2RT_INPUTS], s.x, s.y, s_img.mem[i], 0);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 		}
+		if (const GLenum e = glGetError())
+			trace_log("d2rt: storage of image %d failed (gl error %x)", i, e);
 	}
 	glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-	GLint bound = 0; // Texture's bind cache believes its own texture is in the active slot: put it back after
-	glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
-	glGenTextures(1, &s_img.out);
-	glBindTexture(GL_TEXTURE_2D, s_img.out);
-	glTexStorageMem2DEXT(GL_TEXTURE_2D, 1, GL_RGBA8, w, h, s_img.mem[D2RT_OUT], 0);
 	glGenTextures(3, s_img.guides);
 	const GLenum gfmt[3] = { GL_R32F, GL_RG16F, GL_RGBA8 };
 	for (int i = 0; i < 3; i++) {
 		glBindTexture(GL_TEXTURE_2D, s_img.guides[i]);
-		glTexStorage2D(GL_TEXTURE_2D, 1, gfmt[i], w, h);
+		glTexStorage2D(GL_TEXTURE_2D, 1, gfmt[i], s_img.size.x, s_img.size.y);
+	}
+	glGenTextures(STAGED, s_img.staged);
+	const GLenum sfmt[STAGED] = { GL_RG16F, GL_RGBA8, GL_RGBA8, GL_RGBA16F }; // height, albedo, scene, emission
+	for (int i = 0; i < STAGED; i++) {
+		glBindTexture(GL_TEXTURE_2D, s_img.staged[i]);
+		glTexStorage2D(GL_TEXTURE_2D, 1, sfmt[i], s_img.fx.x, s_img.fx.y);
 	}
 	glBindTexture(GL_TEXTURE_2D, bound);
 	glGenSemaphoresEXT(1, &s_img.sem);
@@ -138,11 +168,13 @@ static bool importImages()
 		return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
 	};
 	bool ok = fbo(s_img.guides_fbo, { s_img.guides[0], s_img.guides[1] });
-	ok &= fbo(s_img.out_fbo, { s_img.out });
+	ok &= fbo(s_img.out_fbo, { s_img.tex[0] });
 	ok &= fbo(s_img.flip_fbo, { s_img.guides[2] });
+	ok &= fbo(s_img.shadow_fbo, { s_img.tex[1], s_img.tex[2], s_img.tex[3] });
+	for (int i = 0; i < STAGED; i++)
+		ok &= fbo(s_img.staged_fbo[i], { s_img.staged[i] });
 	const GLenum err = glGetError();
 	s_img.gen = gen;
-	s_img.size = { w, h };
 	if (!ok || err != GL_NO_ERROR) {
 		trace_log("d2rt: import failed (fbo %d, gl error %x)", ok, err);
 		static int retries = 0; // ponytail: seen 2 in ~20 offline runs, cause unknown; a fresh set has always worked
@@ -155,11 +187,12 @@ static bool importImages()
 		SetEvent(s_go);
 		return false;
 	}
-	trace_log("d2rt: images %ux%u imported (generation %u)", w, h, gen);
+	trace_log("d2rt: images %ux%u, effects %ux%u imported (generation %u)", s_img.size.x, s_img.size.y, s_img.fx.x, s_img.fx.y, gen);
 	return true;
 }
 
-bool process(glm::uvec2 size, GLuint color_fbo, GLuint target_fbo, const std::function<void()>& draw_guides, glm::vec2 jitter_px, bool reset)
+// The helper runs and has images of these sizes, imported.
+static bool ready(glm::uvec2 size, glm::uvec2 fx)
 {
 	if (s_dead || !start())
 		return false;
@@ -167,17 +200,70 @@ bool process(glm::uvec2 size, GLuint color_fbo, GLuint target_fbo, const std::fu
 		die("Stopped: the helper exited (see d2rt.log)");
 		return false;
 	}
-	if (s_sh->req_w != size.x || s_sh->req_h != size.y) { // new size: ask, keep TAA until it's there
-		s_sh->req_w = size.x, s_sh->req_h = size.y;
+	if (s_sh->req_w != size.x || s_sh->req_h != size.y || s_sh->req_fx_w != fx.x || s_sh->req_fx_h != fx.y) { // new size: ask
+		s_sh->req_w = size.x, s_sh->req_h = size.y, s_sh->req_fx_w = fx.x, s_sh->req_fx_h = fx.y;
 		s_sh->req_gen++;
 		SetEvent(s_go);
 		return false;
 	}
 	if (s_sh->ready_gen != s_sh->req_gen)
 		return false;
-	if (s_img.gen != s_sh->ready_gen && !importImages())
-		return false;
+	return s_img.gen == s_sh->ready_gen || importImages();
+}
 
+// Reads a picture into input buffer i (upright, from fbo's attachment 0).
+static void readInto(int i, GLuint fbo, GLenum att, GLenum fmt, GLenum type)
+{
+	const glm::uvec2 s = sizeOf(i);
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+	glReadBuffer(att);
+	glPixelStorei(GL_PACK_ROW_LENGTH, D2RT_PITCH(s.x, D2RT_BPP[i]) / D2RT_BPP[i]);
+	glPixelStorei(GL_PACK_ALIGNMENT, 4);
+	glBindBuffer(GL_PIXEL_PACK_BUFFER, s_img.buf[i]);
+	glReadPixels(0, 0, s.x, s.y, fmt, type, nullptr);
+	glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+	glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+}
+
+// Inputs [from, to) are written: the helper may read them once the GPU gets here. Returns the request's slot.
+static D2RTFrame& begin(int from, int to)
+{
+	const uint32_t n = ++s_frame;
+	GLuint64 v = 2ull * n - 1;
+	glSemaphoreParameterui64vEXT(s_img.sem, GL_D3D12_FENCE_VALUE_EXT, &v);
+	glSignalSemaphoreEXT(s_img.sem, to - from, s_img.buf + from, 0, nullptr, nullptr);
+	glFlush();
+	D2RTFrame& f = s_sh->slot[n % D2RT_SLOTS];
+	f.frame = n;
+	return f;
+}
+
+// Sends the request and waits for the helper to queue it; then OpenGL waits (on the GPU) for outputs [from, to).
+static bool finish(uint32_t n, int from, int to)
+{
+	s_sh->submitted = n;
+	SetEvent(s_go);
+	// 250 ms per request, up to a minute while the helper says it's busy (creating DLSS, loading DLSS 5). The counter,
+	// not the event, decides: a late answer can leave the event set.
+	for (DWORD waited = 0; s_sh->acked != n;)
+		if (WaitForSingleObject(s_ack, 250) == WAIT_TIMEOUT && (!s_sh->busy || (waited += 250) >= 60000 || WaitForSingleObject(s_proc, 0) == WAIT_OBJECT_0))
+			break;
+	if (s_sh->acked != n) {
+		die("Stopped: the helper stopped answering (see d2rt.log)"); // ponytail: no GPU wait queued, so nothing hangs; re-enable restarts nothing this session
+		return false;
+	}
+	GLuint64 v = 2ull * n;
+	glSemaphoreParameterui64vEXT(s_img.sem, GL_D3D12_FENCE_VALUE_EXT, &v);
+	GLenum lay[OUTPUTS];
+	std::fill(lay, lay + OUTPUTS, (GLenum)GL_LAYOUT_GENERAL_EXT);
+	glWaitSemaphoreEXT(s_img.sem, 0, nullptr, to - from, s_img.tex + (from - D2RT_INPUTS), lay);
+	return true;
+}
+
+bool process(glm::uvec2 size, glm::uvec2 fx, GLuint color_fbo, GLuint target_fbo, const std::function<void()>& draw_guides, glm::vec2 jitter_px, bool reset)
+{
+	if (!ready(size, fx))
+		return false;
 	// inputs, upright (top row first, as D3D and the DLSS 5 model expect): guides drawn flipped by the shader, the colour
 	// flipped by a blit, then each read into its shared buffer
 	glBindFramebuffer(GL_FRAMEBUFFER, s_img.guides_fbo);
@@ -188,30 +274,12 @@ bool process(glm::uvec2 size, GLuint color_fbo, GLuint target_fbo, const std::fu
 	glReadBuffer(GL_COLOR_ATTACHMENT0);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_img.flip_fbo);
 	glBlitFramebuffer(0, 0, size.x, size.y, 0, size.y, size.x, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-	glPixelStorei(GL_PACK_ROW_LENGTH, D2RT_PITCH(size.x) / 4);
-	glPixelStorei(GL_PACK_ALIGNMENT, 4);
-	const struct { GLuint fbo; GLenum att, fmt, type; } reads[D2RT_OUT] = {
-		{ s_img.flip_fbo, GL_COLOR_ATTACHMENT0, GL_RGBA, GL_UNSIGNED_BYTE },
-		{ s_img.guides_fbo, GL_COLOR_ATTACHMENT0, GL_RED, GL_FLOAT },
-		{ s_img.guides_fbo, GL_COLOR_ATTACHMENT1, GL_RG, GL_HALF_FLOAT },
-	};
-	for (int i = 0; i < D2RT_OUT; i++) {
-		glBindFramebuffer(GL_READ_FRAMEBUFFER, reads[i].fbo);
-		glReadBuffer(reads[i].att);
-		glBindBuffer(GL_PIXEL_PACK_BUFFER, s_img.buf[i]);
-		glReadPixels(0, 0, size.x, size.y, reads[i].fmt, reads[i].type, nullptr);
-	}
-	glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-	glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+	readInto(D2RT_COLOR, s_img.flip_fbo, GL_COLOR_ATTACHMENT0, GL_RGBA, GL_UNSIGNED_BYTE);
+	readInto(D2RT_DEPTH, s_img.guides_fbo, GL_COLOR_ATTACHMENT0, GL_RED, GL_FLOAT);
+	readInto(D2RT_MOTION, s_img.guides_fbo, GL_COLOR_ATTACHMENT1, GL_RG, GL_HALF_FLOAT);
 
-	const uint32_t n = ++s_frame;
-	GLuint64 v = 2ull * n - 1;
-	glSemaphoreParameterui64vEXT(s_img.sem, GL_D3D12_FENCE_VALUE_EXT, &v);
-	glSignalSemaphoreEXT(s_img.sem, D2RT_OUT, s_img.buf, 0, nullptr, nullptr);
-	glFlush();
-
-	D2RTFrame& f = s_sh->slot[n % D2RT_SLOTS];
-	f.frame = n, f.width = size.x, f.height = size.y;
+	D2RTFrame& f = begin(D2RT_COLOR, D2RT_HEIGHT);
+	f.kind = D2RT_PRESENT, f.width = size.x, f.height = size.y;
 	f.jitter[0] = jitter_px.x, f.jitter[1] = -jitter_px.y; // y down
 	f.reset = reset;
 	f.dlss = App.dlss.mode.selected;
@@ -220,22 +288,9 @@ bool process(glm::uvec2 size, GLuint color_fbo, GLuint target_fbo, const std::fu
 	const float nr[9] = { d.nr_strength.value, d.nr_colour.value, d.nr_guard.value, (float)d.nr_style.selected, (float)d.nr_preset.selected,
 		d.nr_intensity.value, d.nr_structure.value, d.nr_tone.value, (float)d.nr_scale.value };
 	memcpy(f.nr, nr, sizeof nr);
-	s_sh->submitted = n;
-	SetEvent(s_go);
-	// 250 ms per frame, up to a minute while the helper says it's busy (creating DLSS, loading DLSS 5). The counter, not
-	// the event, decides: a late answer can leave the event set.
-	for (DWORD waited = 0; s_sh->acked != n;)
-		if (WaitForSingleObject(s_ack, 250) == WAIT_TIMEOUT && (!s_sh->busy || (waited += 250) >= 60000 || WaitForSingleObject(s_proc, 0) == WAIT_OBJECT_0))
-			break;
-	if (s_sh->acked != n) {
-		die("Stopped: the helper stopped answering (see d2rt.log)"); // ponytail: no GPU wait queued, so nothing hangs; re-enable restarts nothing this session
+	if (!finish(f.frame, D2RT_OUT, D2RT_OUT + 1))
 		return false;
-	}
 
-	v = 2ull * n;
-	glSemaphoreParameterui64vEXT(s_img.sem, GL_D3D12_FENCE_VALUE_EXT, &v);
-	GLenum out_lay = GL_LAYOUT_GENERAL_EXT;
-	glWaitSemaphoreEXT(s_img.sem, 0, nullptr, 1, &s_img.out, &out_lay);
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, s_img.out_fbo);
 	glReadBuffer(GL_COLOR_ATTACHMENT0);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target_fbo);
@@ -245,6 +300,52 @@ bool process(glm::uvec2 size, GLuint color_fbo, GLuint target_fbo, const std::fu
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT);
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+	return true;
+}
+
+bool rayTrace(glm::uvec2 size, glm::uvec2 fx, GLuint game_fbo, GLuint shadow_fbo, GLuint unit, const D2RTTrace& rt, bool reset)
+{
+	if (!ready(size, fx) || !(s_sh->status & D2RT_OK_RT))
+		return false;
+	// height (never mixed across edges), albedo, the game's image, emission: effects size, upright
+	const struct { GLenum att, filter, fmt, type; } in[STAGED] = {
+		{ GL_COLOR_ATTACHMENT6, GL_NEAREST, GL_RG, GL_HALF_FLOAT },
+		{ GL_COLOR_ATTACHMENT4, GL_LINEAR, GL_RGBA, GL_UNSIGNED_BYTE },
+		{ GL_COLOR_ATTACHMENT0, GL_LINEAR, GL_RGBA, GL_UNSIGNED_BYTE },
+		{ GL_COLOR_ATTACHMENT5, GL_LINEAR, GL_RGBA, GL_HALF_FLOAT },
+	};
+	for (int i = 0; i < STAGED; i++) {
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, game_fbo);
+		glReadBuffer(in[i].att);
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_img.staged_fbo[i]);
+		glBlitFramebuffer(0, 0, size.x, size.y, 0, fx.y, fx.x, 0, GL_COLOR_BUFFER_BIT, in[i].filter);
+		readInto(D2RT_HEIGHT + i, s_img.staged_fbo[i], GL_COLOR_ATTACHMENT0, in[i].fmt, in[i].type);
+	}
+	D2RTFrame& f = begin(D2RT_HEIGHT, D2RT_INPUTS);
+	f.kind = D2RT_TRACE, f.width = fx.x, f.height = fx.y, f.reset = reset;
+	f.rt = rt;
+	if (!finish(f.frame, D2RT_SHADOW0, D2RT_IMAGES))
+		return false;
+
+	// shadow masks into the game's (back to OpenGL rows), where the lighting pass reads its own traced ones
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, s_img.shadow_fbo);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, shadow_fbo);
+	for (GLenum i = 0; i < 3; i++) {
+		glReadBuffer(GL_COLOR_ATTACHMENT0 + i);
+		const GLenum db = GL_COLOR_ATTACHMENT0 + i;
+		glDrawBuffers(1, &db);
+		glBlitFramebuffer(0, fx.y, fx.x, 0, 0, 0, fx.x, fx.y, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	}
+	const GLenum three[3] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2 };
+	glDrawBuffers(3, three);
+	// bounced light + AO and reflections: sampled straight from the shared textures (upright: the shader flips v)
+	GLint active = 0;
+	glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+	glActiveTexture(GL_TEXTURE0 + unit);
+	glBindTexture(GL_TEXTURE_2D, s_img.tex[D2RT_GI - D2RT_INPUTS]);
+	glActiveTexture(GL_TEXTURE0 + unit + 1);
+	glBindTexture(GL_TEXTURE_2D, s_img.tex[D2RT_REFL - D2RT_INPUTS]);
+	glActiveTexture(active);
 	return true;
 }
 

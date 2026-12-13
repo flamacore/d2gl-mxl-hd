@@ -56,6 +56,7 @@ namespace d2gl {
 #define TEXTURE_SLOT_MOTION 20
 #define TEXTURE_SLOT_TAA 21
 #define TEXTURE_SLOT_TAA_OUT 22
+#define TEXTURE_SLOT_RT 23 // and 24: ray-traced bounced light + AO, reflections (rt_bridge)
 
 #define TEXTURE_SLOT_LUT 11
 #define TEXTURE_SLOT_CURSOR 12

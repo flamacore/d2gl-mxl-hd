@@ -145,17 +145,17 @@ struct D2GLApp {
 
 	struct {
 		bool active = true;
-		Range<float> strength = { 0.047f, 0.0f, 1.0f };
+		Range<float> strength = { 0.377f, 0.0f, 1.0f };
 		Range<float> sigma = { 0.245f, 0.02f, 0.5f };
 		bool steer = true; // steering kernel regression instead of xBR + bilateral
 	} sprite_filter;
 
 	bool hd2d = true; // master switch of everything on the HD-2D tab, for quick before/after
-	Range<int> fx_scale = { 50, 25, 100 }; // % of the render size the costly effects (3D shadows, ray tracing) are worked out at
+	Range<int> fx_scale = { 67, 25, 100 }; // % of the render size the costly effects (3D shadows, ray tracing) are worked out at
 
 	struct { // perspective camera over the world (glide): vertices projected from their fake 3D position
 		bool active = true;
-		Range<float> strength = { 0.147f, 0.05f, 0.35f }; // 1000 / camera distance (game px)
+		Range<float> strength = { 0.169f, 0.05f, 0.35f }; // 1000 / camera distance (game px)
 		Range<float> tilt = { -0.211f, -0.9f, 0.9f };       // + more top-down: tall things lean more, depth converges less
 		Range<float> zoom = { 0.998f, 0.9f, 1.4f };        // 1 = the flat game's scale at the player
 		bool fill = false; // zoom in until the corners hold ground (not needed while the game draws past its view, 1.13c)
@@ -163,7 +163,7 @@ struct D2GLApp {
 
 	struct { // camera life (perspective camera): trails the player a little, leans in during fights
 		bool active = false;
-		Range<float> lag = { 13.0f, 2.0f, 24.0f };         // how far it trails (game px)
+		Range<float> lag = { 24.0f, 2.0f, 24.0f };         // how far it trails (game px)
 		Range<float> fight_zoom = { 0.0f, 0.0f, 0.15f }; // extra zoom while spells fly around the player
 		glm::vec2 offset = { 0.0f, 0.0f }; // runtime: lag offset (game px, y down)
 		float zoom = 1.0f;                 // runtime: fight zoom factor
@@ -189,26 +189,46 @@ struct D2GLApp {
 	struct { // NVIDIA DLSS (glide, HD-2D) through the 64-bit helper d2rt.exe; players supply NVIDIA's DLLs. Takes TAA's place.
 		Select<int> mode = { 0, { { "Off", 0 }, { "DLAA", 1 } } };
 		bool nr = false; // DLSS 5 neural rendering (unofficial: nvngx_dlssnr.dll, RTX 50 officially)
-		Range<float> nr_strength = { 1.0f, 0.0f, 2.0f };  // how much of the model's picture is used
+		Range<float> nr_strength = { 1.17f, 0.0f, 2.0f };  // how much of the model's picture is used
 		Range<float> nr_colour = { 1.0f, 0.0f, 1.0f };    // 0: its light only, 1: its colour too
-		Range<float> nr_guard = { 2.0f, 1.0f, 8.0f };     // cap on how much brighter it may make a pixel
-		Select<int> nr_style = { 0, { { "Default", 0 }, { "Natural", 1 }, { "Cinematic", 2 } } };
-		Select<int> nr_preset = { 0, { { "Default", 0 }, { "1", 1 }, { "2", 2 }, { "3", 3 } } };
-		Range<float> nr_intensity = { 1.0f, 0.0f, 2.0f };
-		Range<float> nr_structure = { 1.0f, 0.0f, 2.0f }; // local structure strength
-		Range<float> nr_tone = { 1.0f, 0.0f, 2.0f };      // local tone strength
-		Range<int> nr_scale = { 67, 50, 100 };            // the model's working resolution (%): its cost grows with pixels
+		Range<float> nr_guard = { 4.872f, 1.0f, 8.0f };     // cap on how much brighter it may make a pixel
+		Select<int> nr_style = { 1, { { "Default", 0 }, { "Natural", 1 }, { "Cinematic", 2 } } };
+		Select<int> nr_preset = { 2, { { "Default", 0 }, { "1", 1 }, { "2", 2 }, { "3", 3 } } };
+		Range<float> nr_intensity = { 1.532f, 0.0f, 2.0f };
+		Range<float> nr_structure = { 1.84f, 0.0f, 2.0f }; // local structure strength
+		Range<float> nr_tone = { 1.989f, 0.0f, 2.0f };      // local tone strength
+		Range<int> nr_scale = { 77, 50, 100 };            // the model's working resolution (%): its cost grows with pixels
 	} dlss;
+
+	struct { // ray tracing (glide, HD-2D, needs 3D Depth) through d2rt.exe: DXR inline rays against the height buffer's 3D
+		bool active = true;
+		Select<int> detail = { 0, { { "Fine", 1 }, { "Normal", 2 }, { "Coarse", 4 } } }; // scene grid cell, effects px
+		bool shadows = false; // light shadows (in the height-buffer traced ones' place)
+		Range<int> shadow_rays = { 2, 1, 4 };
+		bool ao = true;
+		Range<float> ao_strength = { 1.0f, 0.0f, 1.0f };
+		Range<float> ao_radius = { 128.0f, 8.0f, 128.0f }; // game px
+		Range<int> ao_rays = { 2, 1, 8 };
+		bool gi = true; // one bounce of the game's image, lights and glow
+		Range<float> gi_strength = { 2.441f, 0.0f, 3.0f };
+		Range<float> gi_reach = { 286.298f, 32.0f, 480.0f }; // game px
+		Range<int> gi_rays = { 3, 1, 8 };
+		bool refl = true; // floors
+		Range<float> refl_strength = { 0.537f, 0.0f, 1.0f };
+		Range<float> refl_length = { 318.553f, 32.0f, 600.0f }; // game px
+		Range<float> refl_gloss = { 0.064f, 0.0f, 0.5f };       // 0 mirror .. rough
+		Range<float> accumulation = { 0.434f, 0.05f, 1.0f };   // weight of each new frame (lower = smoother, more trailing)
+	} rt;
 
 	struct {
 		bool active = true;
-		Range<float> intensity = { 0.468f, 0.0f, 4.0f };
-		Range<float> radius = { 0.638f, -2.0f, 2.0f };
-		Range<float> darkness = { 0.489f, 0.0f, 2.0f };
-		Range<float> effects = { 0.43f, 0.1f, 1.0f }; // brightness of additive effects (spells)
+		Range<float> intensity = { 0.66f, 0.0f, 4.0f };
+		Range<float> radius = { -0.128f, -2.0f, 2.0f };
+		Range<float> darkness = { 0.362f, 0.0f, 2.0f };
+		Range<float> effects = { 0.87f, 0.1f, 1.0f }; // brightness of additive effects (spells)
 		Range<float> relief = { 1.26f, 0.0f, 3.0f };  // floor bumps under point lights (normals from brightness)
 		Range<float> relief_objects = { 1.06f, 0.0f, 3.0f }; // the same for walls and characters
-		Range<float> smoothing = { 0.97f, 0.0f, 0.97f };
+		Range<float> smoothing = { 0.645f, 0.0f, 0.97f };
 	} lighting;
 
 	struct { // ambient occlusion (needs Dynamic Lighting): contact shading below walls and props, cavity shading in cracks
@@ -228,10 +248,10 @@ struct D2GLApp {
 	} gi;
 
 	struct { // wet floors while it rains (needs Dynamic Lighting): darker ground, lights reflected in it
-		bool active = false;
+		bool active = true;
 		Range<float> darken = { 0.0f, 0.0f, 0.8f };
-		Range<float> reflections = { 1.03f, 0.0f, 3.0f };
-		Range<float> length = { 1.18f, 0.3f, 3.0f }; // reflection streak length
+		Range<float> reflections = { 0.41f, 0.0f, 3.0f };
+		Range<float> length = { 0.61f, 0.3f, 3.0f }; // reflection streak length
 	} wet;
 
 	struct { // fake depth: per-pixel height above the ground from sprite feet and wall base lines (glide only)
@@ -244,9 +264,9 @@ struct D2GLApp {
 
 	struct { // ground mist: a ray-marched cloud layer at the far edges; anything taller than it sticks out
 		bool active = true;
-		Range<float> density = { 0.01f, 0.0f, 2.0f };
+		Range<float> density = { 0.02f, 0.0f, 2.0f };
 		Range<float> height = { 96.0f, 8.0f, 96.0f }; // layer thickness, game px
-		Range<float> start = { 0.32f, 0.0f, 1.0f };   // where it begins: 0 screen center, 1 the far edge
+		Range<float> start = { 0.31f, 0.0f, 1.0f };   // where it begins: 0 screen center, 1 the far edge
 	} fog;
 
 	struct { // act colors (needs Dynamic Lighting): mist and haze take each act's air color; caves get thicker mist
@@ -257,27 +277,27 @@ struct D2GLApp {
 
 	struct { // rounded characters (needs Dynamic Lighting): sprite outlines shaded as rounded bodies
 		bool active = true;
-		Range<float> strength = { 0.97f, 0.0f, 3.0f };
+		Range<float> strength = { 1.16f, 0.0f, 3.0f };
 		Range<float> reach = { 6.5f, 2.0f, 16.0f }; // game px from the outline
 	} round;
 
 	struct { // light shafts (needs 3D Depth): air lit by lights and the sun, cut by walls and characters
 		bool active = true;
-		Range<float> strength = { 0.157f, 0.0f, 2.0f };
-		Range<float> sun = { 0.181f, 0.0f, 1.0f };
+		Range<float> strength = { 0.16f, 0.0f, 2.0f };
+		Range<float> sun = { 0.18f, 0.0f, 1.0f };
 	} shafts;
 
 	struct { // floating particles (needs 3D Depth): dust and sparks in the light, fireflies outdoors at night
 		bool active = true;
-		Range<float> density = { 0.643f, 0.0f, 1.0f };
+		Range<float> density = { 0.64f, 0.0f, 1.0f };
 		Range<float> brightness = { 0.67f, 0.0f, 3.0f };
 		Range<float> fireflies = { 1.0f, 0.0f, 1.0f };
 	} particles;
 
 	struct { // the player's own light (needs Dynamic Lighting): a point light carried by the player; casts shadows
-		bool active = true;
-		Range<float> strength = { 0.51f, 0.0f, 2.0f };
-		Range<float> radius = { 216.0f, 80.0f, 500.0f }; // game px
+		bool active = false;
+		Range<float> strength = { 0.712f, 0.0f, 2.0f };
+		Range<float> radius = { 318.766f, 80.0f, 500.0f }; // game px
 	} player_light;
 
 	struct { // water (needs 3D Depth): ripples, reflections and highlights on animated water tiles
@@ -289,41 +309,41 @@ struct D2GLApp {
 
 	struct { // light bloom (needs Dynamic Lighting): glowing things bleed soft light around them, lights glow in the mist
 		bool active = true;
-		Range<float> strength = { 0.03f, 0.0f, 2.0f };
+		Range<float> strength = { 0.06f, 0.0f, 2.0f };
 		Range<float> radius = { 0.03f, 0.0f, 2.0f }; // extra mips: each doubles the spread
 		Range<float> halos = { 2.05f, 0.0f, 3.0f };  // lights glowing in the ground mist
 	} glow;
 
 	struct { // sun/moon outdoors (needs 3D Depth): directional light with traced shadows, drifting cloud shadows
-		bool active = true;
+		bool active = false;
 		Range<float> strength = { 0.68f, 0.0f, 1.0f };
-		Range<float> direction = { 162.0f, 0.0f, 360.0f }; // where it shines from, degrees: 0 right, 90 behind, 270 front
-		Range<float> elevation = { 42.0f, 15.0f, 75.0f };  // degrees above the horizon: lower = longer shadows
-		Range<float> clouds = { 0.19f, 0.0f, 1.0f };
+		Range<float> direction = { 165.83f, 0.0f, 360.0f }; // where it shines from, degrees: 0 right, 90 behind, 270 front
+		Range<float> elevation = { 45.192f, 15.0f, 75.0f };  // degrees above the horizon: lower = longer shadows
+		Range<float> clouds = { 0.0f, 0.0f, 1.0f };
 	} sun;
 
 	struct { // distance haze (needs Dynamic Lighting): further away fades toward the air's color
 		bool active = true;
 		Range<float> strength = { 0.22f, 0.0f, 1.0f };
-		Range<float> start = { 0.78f, 0.0f, 1.0f }; // 0 bottom of the screen, 1 top
+		Range<float> start = { 0.74f, 0.0f, 1.0f }; // 0 bottom of the screen, 1 top
 	} haze;
 
 	struct { // rim light on characters (needs Dynamic Lighting)
 		bool active = true;
-		Range<float> strength = { 0.21f, 0.0f, 2.0f };
-		Range<float> width = { 2.2f, 0.5f, 4.0f }; // game px
+		Range<float> strength = { 0.24f, 0.0f, 2.0f };
+		Range<float> width = { 3.2f, 0.5f, 4.0f }; // game px
 	} rim;
 
 	struct { // ambient occlusion from the 3D depth (needs 3D Depth)
 		bool active = true;
-		Range<float> strength = { 0.529f, 0.0f, 1.0f };
+		Range<float> strength = { 0.53f, 0.0f, 1.0f };
 		Range<float> radius = { 25.0f, 4.0f, 48.0f }; // game px
 	} ssao;
 
 	struct { // screen-space reflections on the floor (needs 3D Depth)
 		bool active = true;
 		Range<float> strength = { 1.62f, 0.0f, 2.0f };
-		Range<float> gloss = { 0.064f, 0.0f, 1.0f }; // dry floors (wet ones mirror)
+		Range<float> gloss = { 0.06f, 0.0f, 1.0f }; // dry floors (wet ones mirror)
 	} ssr;
 
 	struct { // specular highlights of point lights on bumps (needs 3D Depth)
@@ -335,10 +355,10 @@ struct D2GLApp {
 	struct {
 		bool active = true;
 		bool hide_d2 = true; // drop D2's skewed sprite shadows while light shadows are on
-		Range<float> strength = { 0.899f, 0.0f, 1.0f };
-		Range<float> softness = { 2.6f, 0.0f, 30.0f };    // light size in game px (penumbra)
+		Range<float> strength = { 0.92f, 0.0f, 1.0f };
+		Range<float> softness = { 6.1f, 0.0f, 30.0f };    // light size in game px (penumbra)
 		Range<float> length = { 4.7f, 0.5f, 8.0f };       // max shadow length, in caster heights
-		Range<float> reach = { 1.93f, 1.0f, 8.0f };        // how far shadows read, in light radii
+		Range<float> reach = { 1.3f, 1.0f, 8.0f };        // how far shadows read, in light radii
 		Range<float> contact = { 0.54f, 0.0f, 1.0f };      // soft blob under each character's feet
 		Range<float> height = { 119.0f, 20.0f, 200.0f };   // light height (game px) when it isn't standing on a sprite
 	} shadows;
@@ -485,6 +505,7 @@ inline uint32_t RENDERSCALE() { return ISGLIDE3X() ? App.game.internal_scale : 1
 // NVIDIA DLSS on (HD-2D only): it takes TAA's place, with the same jittered frames and motion.
 inline bool DLSSON() { return ISGLIDE3X() && App.hd2d && (App.dlss.mode.selected > 0 || App.dlss.nr); }
 inline bool TEMPORAL() { return App.taa.active || DLSSON(); }
+inline bool RTON() { return ISGLIDE3X() && App.hd2d && App.rt.active && App.depth.active; }
 
 constexpr inline float FLOATVAL(float glide3x, float ddraw)
 {

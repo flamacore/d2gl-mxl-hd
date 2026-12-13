@@ -353,7 +353,7 @@ void Menu::draw()
 		}
 		if (tabBegin("HD-2D", 5, &active_tab)) {
 			ImGui::BeginDisabled(!ISGLIDE3X());
-			drawCheckbox_m("HD-2D Effects", App.hd2d, "Master switch: everything on this tab off or back on at once, for a quick before/after.", hd2d)
+			drawCheckbox_m("HD-2D Effects", App.hd2d, "Master switch: everything on this tab off or back on at once, for a quick before/after. Shortcut: Ctrl+Shift+O.", hd2d)
 			{
 				applyHD2D();
 				saveBool("Graphic", "hd2d", App.hd2d);
@@ -463,6 +463,56 @@ void Menu::draw()
 						drawSlider_m(int, "Model resolution (%)", App.dlss.nr_scale, "%d", "", dlss5_scale)
 							saveInt("Graphic", "dlss5_scale", App.dlss.nr_scale.value);
 						drawDescription("Style, preset, intensity, structure, tone and resolution rebuild the model (a short hitch).", m_colors[Color::Gray], 12);
+					ImGui::EndDisabled();
+				}
+				if (ImGui::CollapsingHeader("Ray Tracing##hdr")) {
+					drawCheckbox_m("Ray Tracing", App.rt.active, "Shadows, ambient occlusion, bounced light and floor reflections traced (DXR) through the 3D depth's scene, at the effects resolution. Needs 3D Depth, a ray tracing GPU and d2rt.exe in the game folder. Heavy.", rt)
+						saveBool("Graphic", "rt", App.rt.active);
+					if (App.rt.active && !App.depth.active)
+						drawDescription("Turn on 3D Depth: the rays need its scene.", m_colors[Color::Orange], 12);
+					else if (RTON())
+						drawDescription(rtbridge::rtStatus(), m_colors[Color::Gray], 12);
+					ImGui::BeginDisabled(!App.rt.active);
+						drawCombo_m("Scene detail", App.rt.detail, "Size of the traced scene's cells: finer catches thin things, coarser is faster.", false, 17, rt_detail)
+							saveInt("Graphic", "rt_detail", App.rt.detail.items[App.rt.detail.selected].value);
+						drawSlider_m(float, "Accumulation", App.rt.accumulation, "%.2f", "Weight of each new frame (lower = smoother, more trailing).", rt_accumulation)
+							saveFloat("Graphic", "rt_accumulation", App.rt.accumulation.value);
+						drawCheckbox_m("Shadows", App.rt.shadows, "Light shadows from rays, in place of Light Shadows' height-buffer tracing (its strength and softness still apply).", rt_shadows)
+							saveBool("Graphic", "rt_shadows", App.rt.shadows);
+						ImGui::BeginDisabled(!App.rt.shadows);
+							drawSlider_m(int, "Shadow rays", App.rt.shadow_rays, "%d", "Per light and pixel.", rt_shadow_rays)
+								saveInt("Graphic", "rt_shadow_rays", App.rt.shadow_rays.value);
+						ImGui::EndDisabled();
+						drawCheckbox_m("Ambient occlusion", App.rt.ao, "Rays over each surface's hemisphere; in Depth AO's place.", rt_ao)
+							saveBool("Graphic", "rt_ao", App.rt.ao);
+						ImGui::BeginDisabled(!App.rt.ao);
+							drawSlider_m(float, "AO strength", App.rt.ao_strength, "%.2f", "", rt_ao_strength)
+								saveFloat("Graphic", "rt_ao_strength", App.rt.ao_strength.value);
+							drawSlider_m(float, "AO radius", App.rt.ao_radius, "%.0f", "Game px.", rt_ao_radius)
+								saveFloat("Graphic", "rt_ao_radius", App.rt.ao_radius.value);
+							drawSlider_m(int, "AO rays", App.rt.ao_rays, "%d", "", rt_ao_rays)
+								saveInt("Graphic", "rt_ao_rays", App.rt.ao_rays.value);
+						ImGui::EndDisabled();
+						drawCheckbox_m("Global illumination", App.rt.gi, "One bounce: what each ray hits (the game's image, the dynamic lights, glow) lights the surface. In Bounced Light's place.", rt_gi)
+							saveBool("Graphic", "rt_gi", App.rt.gi);
+						ImGui::BeginDisabled(!App.rt.gi);
+							drawSlider_m(float, "GI strength", App.rt.gi_strength, "%.2f", "", rt_gi_strength)
+								saveFloat("Graphic", "rt_gi_strength", App.rt.gi_strength.value);
+							drawSlider_m(float, "GI reach", App.rt.gi_reach, "%.0f", "Game px.", rt_gi_reach)
+								saveFloat("Graphic", "rt_gi_reach", App.rt.gi_reach.value);
+							drawSlider_m(int, "GI rays", App.rt.gi_rays, "%d", "", rt_gi_rays)
+								saveInt("Graphic", "rt_gi_rays", App.rt.gi_rays.value);
+						ImGui::EndDisabled();
+						drawCheckbox_m("Reflections", App.rt.refl, "Floors reflect what stands on them, off screen edges included; in Screen-Space Reflections' place.", rt_refl)
+							saveBool("Graphic", "rt_reflections", App.rt.refl);
+						ImGui::BeginDisabled(!App.rt.refl);
+							drawSlider_m(float, "Reflection strength", App.rt.refl_strength, "%.2f", "", rt_refl_strength)
+								saveFloat("Graphic", "rt_refl_strength", App.rt.refl_strength.value);
+							drawSlider_m(float, "Reflection length", App.rt.refl_length, "%.0f", "Game px.", rt_refl_length)
+								saveFloat("Graphic", "rt_refl_length", App.rt.refl_length.value);
+							drawSlider_m(float, "Roughness", App.rt.refl_gloss, "%.2f", "0: mirror.", rt_refl_gloss)
+								saveFloat("Graphic", "rt_refl_gloss", App.rt.refl_gloss.value);
+						ImGui::EndDisabled();
 					ImGui::EndDisabled();
 				}
 				if (ImGui::CollapsingHeader("Animation Smoothing##hdr")) {

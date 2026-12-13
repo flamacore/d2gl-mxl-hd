@@ -22,6 +22,7 @@
 #include "d2/funcs.h"
 #include "helpers.h"
 #include "modules/hd_cursor.h"
+#include "option/ini.h"
 #include "option/menu.h"
 
 #include <detours/detours.h>
@@ -251,6 +252,14 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 			break;
 		}
 		case WM_KEYUP: {
+			if (wParam == 0x4F && GetAsyncKeyState(VK_CONTROL) & 0x8000 && GetAsyncKeyState(VK_SHIFT) & 0x8000) { // ctrl+shift+O: HD-2D on/off
+				if (ISGLIDE3X()) {
+					App.hd2d = !App.hd2d;
+					applyHD2D();
+					option::saveBool("Graphic", "hd2d", App.hd2d);
+				}
+				return 0;
+			}
 			if (wParam == 0x4F && GetAsyncKeyState(VK_CONTROL) & 0x8000) {
 				option::Menu::instance().toggle();
 				if (option::Menu::instance().isVisible())
