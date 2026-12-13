@@ -806,7 +806,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
 	if (!g_log)
 		return 1;
 	logf("d2rt for game process %u\n", pid);
-	HANDLE game = gameProc = OpenProcess(SYNCHRONIZE | PROCESS_DUP_HANDLE, FALSE, pid);
+	// The game passes an inherited handle to itself: Game.exe's own DACL refuses OpenProcess, even to its children.
+	HANDLE game = gameProc = argc > 2 ? (HANDLE)(uintptr_t)_wcstoui64(argv[2], nullptr, 10) : OpenProcess(SYNCHRONIZE | PROCESS_DUP_HANDLE, FALSE, pid);
 	wchar_t name[64];
 	swprintf_s(name, L"Local\\D2RT_%u", pid);
 	HANDLE map = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);

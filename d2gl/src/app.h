@@ -145,7 +145,7 @@ struct D2GLApp {
 
 	struct {
 		bool active = true;
-		Range<float> strength = { 0.377f, 0.0f, 1.0f };
+		Range<float> strength = { 0.059f, 0.0f, 1.0f };
 		Range<float> sigma = { 0.245f, 0.02f, 0.5f };
 		bool steer = true; // steering kernel regression instead of xBR + bilateral
 	} sprite_filter;

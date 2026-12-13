@@ -359,7 +359,7 @@ void Menu::draw()
 				saveBool("Graphic", "hd2d", App.hd2d);
 			}
 			ImGui::BeginDisabled(!App.hd2d);
-			drawSlider_m(int, "Effects Resolution (%)", App.fx_scale, "%d", "Resolution the costly effects (3D light shadows, ray tracing) are worked out at, in % of the render size. Lower is faster and softer.", fx_scale)
+			drawSlider_m(int, "Effects Resolution (%%)", App.fx_scale, "%d", "Resolution of the costly effects (3D light shadows, ray tracing), %% of the render size. Lower is faster.", fx_scale)
 				saveInt("Graphic", "fx_scale", App.fx_scale.value);
 			childBegin("##hd1", true);
 				drawLabel("Image", m_colors[Color::Orange]);
@@ -460,7 +460,7 @@ void Menu::draw()
 							saveFloat("Graphic", "dlss5_structure", App.dlss.nr_structure.value);
 						drawSlider_m(float, "Local tone", App.dlss.nr_tone, "%.2f", "", dlss5_tone)
 							saveFloat("Graphic", "dlss5_tone", App.dlss.nr_tone.value);
-						drawSlider_m(int, "Model resolution (%)", App.dlss.nr_scale, "%d", "", dlss5_scale)
+						drawSlider_m(int, "Model resolution (%%)", App.dlss.nr_scale, "%d", "", dlss5_scale)
 							saveInt("Graphic", "dlss5_scale", App.dlss.nr_scale.value);
 						drawDescription("Style, preset, intensity, structure, tone and resolution rebuild the model (a short hitch).", m_colors[Color::Gray], 12);
 					ImGui::EndDisabled();

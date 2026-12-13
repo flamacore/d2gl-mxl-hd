@@ -3,7 +3,7 @@
 **A modern renderer for _Median XL Sigma_: dynamic lights and soft shadows, a real perspective camera, parallax depth, ground mist, tilt-shift depth of field and temporal anti-aliasing, on top of the D2GL OpenGL wrapper.**
 
 <p align="center">
-  <img src="docs/media/hero.webp" alt="The Pandemonium Fortress with dynamic lighting, shadows, relief and the perspective camera" width="820">
+  <img src="docs/media/hero.webp" alt="The Rogue Encampment with dynamic lighting, ray tracing, shadows and the perspective camera" width="820">
 </p>
 
 <p align="center">
@@ -38,7 +38,7 @@ all off for a quick before/after.
 
 <p align="center">
   <img src="docs/media/before-after.gif" width="820" alt="The same frame with the HD-2D effects off and on">
-  <br><sub>Same frame, the HD-2D master switch off and on.</sub>
+  <br><sub>Same frame, the HD-2D master switch (Ctrl+Shift+O) off and on.</sub>
 </p>
 
 ---
@@ -46,7 +46,7 @@ all off for a quick before/after.
 ## Effects one by one
 
 Every effect can be switched on its own. Each pair below is the same moment with one effect off and on and everything else unchanged.
-The shots are from the Pandemonium Fortress and the Rogue Encampment at 2560×1440; the subtler effects are shown as close-up crops.
+The shots are from the Rogue Encampment at 2560×1440 with the default settings; the subtler effects are shown as close-up crops.
 
 | Effect | Off | On |
 |---|:---:|:---:|
@@ -55,7 +55,8 @@ The shots are from the Pandemonium Fortress and the Rogue Encampment at 2560×14
 | **Perspective camera**<br><sub>Strength, tilt and zoom.</sub> | <img src="docs/media/persp-off.webp" width="360"> | <img src="docs/media/persp-on.webp" width="360"> |
 | **Parallax depth (POM)**<br><sub>Floor bumps get depth that shifts with the camera.</sub> | <img src="docs/media/pom-off.webp" width="360"> | <img src="docs/media/pom-on.webp" width="360"> |
 | **Surface relief**<br><sub>Floors, and walls and characters, on separate sliders.</sub> | <img src="docs/media/relief-off.webp" width="360"> | <img src="docs/media/relief-on.webp" width="360"> |
-| **Bounced light**<br><sub>Lit surfaces light their surroundings in their own colour.</sub> | <img src="docs/media/gi-off.webp" width="360"> | <img src="docs/media/gi-on.webp" width="360"> |
+| **Ray tracing**<br><sub>Ray-traced AO, bounced light and floor reflections in place of the screen-space ones: light stays where it is cast.</sub> | <img src="docs/media/rt-off.webp" width="360"> | <img src="docs/media/rt-on.webp" width="360"> |
+| **Bounced light**<br><sub>Lit surfaces light their surroundings in their own colour (screen-space, with ray tracing off).</sub> | <img src="docs/media/gi-off.webp" width="360"> | <img src="docs/media/gi-on.webp" width="360"> |
 | **Sprite filter**<br><sub>Edge-aware smoothing: straight edges stay straight, grit is averaged away.</sub> | <img src="docs/media/filter-off.webp" width="360"> | <img src="docs/media/filter-on.webp" width="360"> |
 | **Temporal anti-aliasing**<br><sub>Finer edges, no shimmer while scrolling.</sub> | <img src="docs/media/taa-off.webp" width="360"> | <img src="docs/media/taa-on.webp" width="360"> |
 

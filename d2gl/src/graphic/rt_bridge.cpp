@@ -89,11 +89,23 @@ static bool start()
 	sprintf_s(name, "Local\\D2RT_%lu_ack", pid);
 	s_ack = CreateEventA(nullptr, FALSE, FALSE, name);
 
+	// Game.exe's DACL refuses OpenProcess, so the helper inherits a handle to us (and only that handle)
+	HANDLE self = nullptr;
+	DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self, SYNCHRONIZE | PROCESS_DUP_HANDLE, TRUE, 0);
+	SIZE_T attr_size = 0;
+	InitializeProcThreadAttributeList(nullptr, 1, 0, &attr_size);
+	std::vector<char> attr_buf(attr_size);
+	STARTUPINFOEXA si = { { sizeof(si) } };
+	si.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)attr_buf.data();
+	InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &attr_size);
+	UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &self, sizeof(self), nullptr, nullptr);
 	char cmd[64];
-	sprintf_s(cmd, "d2rt.exe %lu", pid);
-	STARTUPINFOA si = { sizeof(si) };
+	sprintf_s(cmd, "d2rt.exe %lu %llu", pid, (unsigned long long)(uintptr_t)self);
 	PROCESS_INFORMATION pi = {};
-	if (!CreateProcessA("d2rt.exe", cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+	const BOOL ok = CreateProcessA("d2rt.exe", cmd, nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &si.StartupInfo, &pi);
+	DeleteProcThreadAttributeList(si.lpAttributeList);
+	CloseHandle(self);
+	if (!ok) {
 		die("Not installed: d2rt.exe is missing from the game folder");
 		return false;
 	}
