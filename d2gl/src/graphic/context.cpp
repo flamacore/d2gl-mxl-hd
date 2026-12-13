@@ -647,7 +647,7 @@ void Context::renderThread(void* context)
 						const float h = 64.0f;
 						pl.u_pos[0] = { cmd->m_player.x, gs.y - cmd->m_player.y + h - 6.0f, App.player_light.radius.value, App.player_light.strength.value };
 						pl.u_color[0] = { 1.0f, 0.88f, 0.7f, 1.0f };
-						pl.u_height[0] = { h, 0.0f, 0.0f, 0.0f };
+						pl.u_height[0] = { h, 1.0f, 0.0f, 0.0f }; // always shafts, on top of the sticky slots
 						pl.count = n + 1;
 						pl.shadowed = std::min(pl.shadowed + 1, n + 1); // its slot was kept free in update()
 					}

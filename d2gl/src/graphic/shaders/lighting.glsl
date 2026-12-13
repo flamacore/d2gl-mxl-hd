@@ -38,7 +38,7 @@ uniform vec4 u_GameSize;
 uniform int u_LightCount;
 uniform vec4 u_LightPos[48];   // xy: game px (y up), z: radius, w: strength
 uniform vec4 u_LightColor[48];      // w: shadow fade of the first u_ShadowParams.x (or u_Depth.w) lights
-uniform vec4 u_LightHeight[48];     // x: 3D light height above its ground point (game px), smoothed on the CPU
+uniform vec4 u_LightHeight[48];     // x: 3D light height above its ground point (game px), smoothed on the CPU; y: shaft fade
 uniform vec4 u_Origin;              // xy: camera scroll (game px): noise anchored to the world, not the screen
 uniform sampler2D u_ShadowTexture;  // rgba: occlusion of lights 0..3
 uniform sampler2D u_ShadowTexture2; // rgba: occlusion of lights 4..7
@@ -647,7 +647,8 @@ void main()
 	}
 
 	// Light shafts: thin air lit by the strongest lights and the sun, marched along this pixel's view ray from its surface
-	// up to 120 game px. Each sample checks a short shadow ray toward the light, so walls and characters cut dark
+	// up to 120 game px. Which lights shaft is decided on the CPU (sticky slots that fade, so they don't pop as lights come
+	// and go). Each sample checks a short shadow ray toward the light, so walls and characters cut dark
 	// stripes into the glow: beams through doorways, past pillars, between trees.
 	if (u_Shafts.x > 0.0 && u_Depth.x > 0.0 && hk.x < 120.0) {
 		const int STEPS = 6;
@@ -657,7 +658,10 @@ void main()
 		for (int k = 0; k < STEPS; k++) {
 			float y = hk.x + (float(k) + jitter) * dy;
 			vec3 Q = worldPos(perspToOrtho(pp, y), y);
-			for (int i = 0; i < min(u_LightCount, 4); i++) {
+			for (int i = 0; i < u_LightCount; i++) {
+				float sw = u_LightHeight[i].y;
+				if (sw <= 0.0)
+					continue;
 				vec3 L3 = worldPos(u_LightPos[i].xy, u_LightHeight[i].x);
 				vec3 V = L3 - Q;
 				float x = dot(V, V) / (4.0 * u_LightPos[i].z * u_LightPos[i].z); // out to 2 radii
@@ -666,7 +670,7 @@ void main()
 				float vis = 1.0;
 				for (int s = 0; s < 4; s++)
 					vis *= 1.0 - occludedAt(Q + V * ((float(s) + jitter) * 0.22 + 0.04), px, uvd);
-				acc += u_LightColor[i].rgb * u_LightPos[i].w * (1.0 - x) * (1.0 - x) / (1.0 + 10.0 * x) * vis;
+				acc += u_LightColor[i].rgb * u_LightPos[i].w * (1.0 - x) * (1.0 - x) / (1.0 + 10.0 * x) * vis * sw;
 			}
 			if (u_Sun.w > 0.0 && u_Shafts.y > 0.0) {
 				float vis = 1.0;

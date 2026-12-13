@@ -22,6 +22,7 @@ struct PointLights {
 		float strength = 0.0f, t_strength = 0.0f;
 		float radius = 0.0f, t_radius = 0.0f;
 		float shadow = 0.0f;  // shadow fade (0: no shadow slot)
+		float shaft = 0.0f;   // light shaft fade (0: no shaft slot)
 		float height = -1.0f; // 3D: height above its ground point (game px), smoothed; < 0 until known
 		float kept = 0.0f;    // last frame's target strength: lights at or past the screen edge keep shining
 		float still = 0.0f;   // seconds seen standing still (torches, not missiles)
@@ -36,10 +37,11 @@ struct PointLights {
 
 	glm::vec4 u_pos[MAX];   // xy pos, z radius, w strength
 	glm::vec4 u_color[MAX];
-	glm::vec4 u_height[MAX]; // x: light height (3D)
+	glm::vec4 u_height[MAX]; // x: light height (3D), y: light shaft fade
 	glm::vec2 origin = {};   // camera scroll so far (game px, wraps): world-anchored noise
 	int count = 0;
 	int shadowed = 0; // the first `shadowed` lights cast shadows; u_color.w is their fade
+	static constexpr int SHAFTS = 4; // lights that get (sticky) light shaft slots
 
 	// Call with the emission texture bound on the active unit (mips generated). height_of(pos): a light's height above
 	// its ground point; shadow_max: lights that get (sticky) shadow slots.
@@ -119,31 +121,8 @@ struct PointLights {
 		if (lights.size() > MAX * 2)
 			lights.resize(MAX * 2);
 
-		// Shadow slots are sticky: a light keeps its shadow unless clearly outranked (flames of similar strength
-		// flicker past each other every frame), and shadows fade in and out instead of popping.
-		std::vector<int> rank(lights.size());
-		for (size_t i = 0; i < rank.size(); i++)
-			rank[i] = (int)i;
-		std::stable_sort(rank.begin(), rank.end(), [&](int x, int y) {
-			return lights[x].strength * (lights[x].shadow > 0.0f ? 1.5f : 1.0f) > lights[y].strength * (lights[y].shadow > 0.0f ? 1.5f : 1.0f);
-		});
-		std::vector<bool> want(lights.size(), false);
-		shadow_max = glm::clamp(shadow_max, 0, MAX);
-		for (size_t r = 0; r < rank.size() && r < (size_t)shadow_max; r++)
-			want[rank[r]] = lights[rank[r]].strength > 0.05f;
-		int holders = 0;
-		for (auto& l : lights)
-			holders += l.shadow > 0.0f;
-		const float fade = dt / 0.3f;
-		for (int r : rank) {
-			auto& l = lights[r];
-			if (l.shadow > 0.0f)
-				l.shadow = glm::clamp(l.shadow + (want[r] ? fade : -fade), 0.0f, 1.0f);
-			else if (want[r] && holders < shadow_max) {
-				l.shadow = std::min(fade, 1.0f); // a slot freed up
-				holders++;
-			}
-		}
+		assign(&Light::shadow, glm::clamp(shadow_max, 0, MAX), dt);
+		assign(&Light::shaft, SHAFTS, dt);
 
 		// Output: shadow holders first (the shadow masks follow light order), then the rest by strength.
 		count = 0;
@@ -153,7 +132,7 @@ struct PointLights {
 					continue;
 				u_pos[count] = { l.pos, l.radius, l.strength };
 				u_color[count] = { l.color, pass == 0 ? l.shadow : 0.0f };
-				u_height[count] = { std::max(l.height, 0.0f), 0.0f, 0.0f, 0.0f };
+				u_height[count] = { std::max(l.height, 0.0f), l.shaft, 0.0f, 0.0f };
 				count++;
 			}
 			if (pass == 0)
@@ -162,6 +141,34 @@ struct PointLights {
 	}
 
 private:
+	// Sticky slots (shadows, shafts): a light keeps its slot unless clearly outranked (flames of similar strength
+	// flicker past each other every frame), and slots fade in and out instead of popping.
+	void assign(float Light::*slot, int max_n, float dt)
+	{
+		std::vector<int> rank(lights.size());
+		for (size_t i = 0; i < rank.size(); i++)
+			rank[i] = (int)i;
+		std::stable_sort(rank.begin(), rank.end(), [&](int x, int y) {
+			return lights[x].strength * (lights[x].*slot > 0.0f ? 1.5f : 1.0f) > lights[y].strength * (lights[y].*slot > 0.0f ? 1.5f : 1.0f);
+		});
+		std::vector<bool> want(lights.size(), false);
+		for (size_t r = 0; r < rank.size() && r < (size_t)max_n; r++)
+			want[rank[r]] = lights[rank[r]].strength > 0.05f;
+		int holders = 0;
+		for (auto& l : lights)
+			holders += l.*slot > 0.0f;
+		const float fade = dt / 0.3f;
+		for (int r : rank) {
+			float& s = lights[r].*slot;
+			if (s > 0.0f)
+				s = glm::clamp(s + (want[r] ? fade : -fade), 0.0f, 1.0f);
+			else if (want[r] && holders < max_n) {
+				s = std::min(fade, 1.0f); // a slot freed up
+				holders++;
+			}
+		}
+	}
+
 	struct Acc {
 		float w = 0.0f;
 		glm::vec2 p = {};
