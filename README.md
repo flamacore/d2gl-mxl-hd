@@ -134,8 +134,8 @@ Some effects lean on others: **Parallax Depth** needs the perspective camera and
 **3D Depth** makes Light Shadows trace every shadowed light. Sun & Moon, Depth Occlusion, Reflections and Specular Highlights need
 3D Depth. With TAA on, traced shadows are smoothed over frames, so thin and fading shadows don't look dithered.
 
-**Performance tips:** lower **Effects Resolution** first. The defaults render at internal scale 2. The heaviest parts are traced shadows (lower "shadowed lights"), Sun & Moon shadows, light shafts, reflections, ground mist and parallax depth. Turn those
-down first if your frame rate drops.
+**Performance tips:** lower **Effects Resolution** first: ray tracing, traced shadows, Sun & Moon shadows, light shafts and ground mist are all worked out at that size. The defaults render at internal scale 2, which is the next biggest cost. After that, turn down
+"shadowed lights", reflections and parallax depth. If the GPU runs hot rather than slow, a frame rate limit helps most.
 
 ## NVIDIA DLSS (optional)
 

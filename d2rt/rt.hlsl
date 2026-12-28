@@ -60,33 +60,34 @@ RWTexture2D<float4> OutRefl : register(u11);
 
 SamplerState Lin : register(s0);
 
+// Always read in place: a local copy of the struct drags the whole light table along (12x the trace time).
+#define RT K[0].rt
+
 // ---------------------------------------------------------------- the game's fake 3D (lighting.glsl)
 float3 worldPos(float2 s, float h) { return float3(s.x, h, 2.0 * (s.y - h)); }
 
 float2 orthoToPersp(float2 s, float h)
 {
-	const Trace t = K[0].rt;
-	if (t.persp.x <= 0.0)
+	if (RT.persp.x <= 0.0)
 		return s;
-	float Y = t.persp.w - s.y;
-	float f = t.persp.x / max(t.persp.x - t.perspk.x * h - t.perspk.y * Y, 0.2 * t.persp.x);
-	float2 q = float2(t.persp.y + (s.x - t.persp.y) * f, t.persp.w - (Y * f - t.persp.z));
-	float2 C = float2(t.persp.y, t.persp.w * 0.5);
-	return C + (q - C) * t.perspk.z + float2(t.perspk.w, 0.0);
+	float Y = RT.persp.w - s.y;
+	float f = RT.persp.x / max(RT.persp.x - RT.perspk.x * h - RT.perspk.y * Y, 0.2 * RT.persp.x);
+	float2 q = float2(RT.persp.y + (s.x - RT.persp.y) * f, RT.persp.w - (Y * f - RT.persp.z));
+	float2 C = float2(RT.persp.y, RT.persp.w * 0.5);
+	return C + (q - C) * RT.perspk.z + float2(RT.perspk.w, 0.0);
 }
 
 float2 perspToOrtho(float2 s, float h)
 {
-	const Trace t = K[0].rt;
-	if (t.persp.x <= 0.0)
+	if (RT.persp.x <= 0.0)
 		return s;
-	float2 C = float2(t.persp.y, t.persp.w * 0.5);
-	s = C + (s - float2(t.perspk.w, 0.0) - C) / t.perspk.z;
-	float D = t.persp.x;
-	float A = t.persp.w - s.y + t.persp.z;
-	float Y = A * (D - t.perspk.x * h) / (D + t.perspk.y * A);
-	float f = D / (D - t.perspk.x * h - t.perspk.y * Y);
-	return float2(t.persp.y + (s.x - t.persp.y) / f, t.persp.w - Y);
+	float2 C = float2(RT.persp.y, RT.persp.w * 0.5);
+	s = C + (s - float2(RT.perspk.w, 0.0) - C) / RT.perspk.z;
+	float D = RT.persp.x;
+	float A = RT.persp.w - s.y + RT.persp.z;
+	float Y = A * (D - RT.perspk.x * h) / (D + RT.perspk.y * A);
+	float f = D / (D - RT.perspk.x * h - RT.perspk.y * Y);
+	return float2(RT.persp.y + (s.x - RT.persp.y) / f, RT.persp.w - Y);
 }
 
 float2 pixToGame(float2 pix) { return float2(pix.x / K[0].fx.x, 1.0 - pix.y / K[0].fx.y) * K[0].rt.game; } // pixel centre -> screen (y up)
@@ -116,19 +117,19 @@ float3 normalOf(int kind)
 [numthreads(8, 8, 1)]
 void grid(uint3 id : SV_DispatchThreadID)
 {
-	const Consts k = K[0];
-	if (id.x >= k.cells.x || id.y >= k.cells.y)
+	const uint2 cells = K[0].cells;
+	if (id.x >= cells.x || id.y >= cells.y)
 		return;
-	const uint c = (uint)k.rt.detail;
-	const uint2 last = uint2(k.fx) - 1;
+	const uint c = (uint)RT.detail;
+	const uint2 last = uint2(K[0].fx) - 1;
 	int kd;
 	float3 p00 = pointAt(min(id.xy * c, last), kd);
 	float3 p10 = pointAt(min((id.xy + uint2(1, 0)) * c, last), kd);
 	float3 p01 = pointAt(min((id.xy + uint2(0, 1)) * c, last), kd);
 	float3 p11 = pointAt(min((id.xy + uint2(1, 1)) * c, last), kd);
-	const float lim = 6.0 * c * k.rt.game.x / k.fx.x; // game px: a cell's diagonal (z runs twice as fast) with margin
+	const float lim = 6.0 * c * RT.game.x / K[0].fx.x; // game px: a cell's diagonal (z runs twice as fast) with margin
 	float3 tri[6] = { p00, p10, p11, p00, p11, p01 };
-	const uint base = (id.y * k.cells.x + id.x) * 72;
+	const uint base = (id.y * cells.x + id.x) * 72;
 	[unroll] for (int t = 0; t < 2; t++) {
 		float3 a = tri[t * 3], b = tri[t * 3 + 1], e = tri[t * 3 + 2];
 		bool ok = max(max(distance(a, b), distance(b, e)), distance(e, a)) < lim;
@@ -193,34 +194,31 @@ float closest(float3 O, float3 D, float tmin, float tmax, out float3 Nh)
 // (unshadowed, lighting.glsl's falloff) on its colour, and its glow. Read where the point shows on screen.
 float3 radiance(float3 H, float3 Nh)
 {
-	const Trace t = K[0].rt;
 	float2 uv = gameToUV(orthoToPersp(float2(H.x, H.y + H.z * 0.5), H.y));
 	if (any(uv < 0.0) || any(uv > 1.0))
 		return 0.0;
 	int3 px = int3(uv * K[0].fx, 0);
 	float3 sc = SceneImg.Load(px).rgb, al = Albedo.Load(px).rgb, em = Emit.Load(px).rgb;
-	float d = t.darkness;
+	float d = RT.darkness;
 	float3 base = pow(sc, 1.0 + d * 0.8) * (1.0 - min(d * 0.4, 0.85));
 	float3 L = 0.0;
-	for (int i = 0; i < t.lights; i++) {
-		float3 V = worldPos(t.light_pos[i].xy, t.light_height[i]) - H;
-		float x = (V.x * V.x + 0.64 * V.z * V.z + 0.1 * V.y * V.y) / (t.light_pos[i].z * t.light_pos[i].z);
+	for (int i = 0; i < RT.lights; i++) {
+		float3 V = worldPos(RT.light_pos[i].xy, RT.light_height[i]) - H;
+		float x = (V.x * V.x + 0.64 * V.z * V.z + 0.1 * V.y * V.y) / (RT.light_pos[i].z * RT.light_pos[i].z);
 		if (x < 1.0) {
 			float a = 1.0 - x;
-			L += t.light_color[i].rgb * (t.light_pos[i].w * a * a / (1.0 + 6.0 * x)) * saturate(0.3 + 0.7 * dot(Nh, normalize(V)));
+			L += RT.light_color[i].rgb * (RT.light_pos[i].w * a * a / (1.0 + 6.0 * x)) * saturate(0.3 + 0.7 * dot(Nh, normalize(V)));
 		}
 	}
 	float m = max(L.r, max(L.g, L.b));
 	L = L / (m + 1e-4) * (m * 2.0 / (m + 1.0));
-	return base + al * L * (t.intensity * 0.6) + em;
+	return base + al * L * (RT.intensity * 0.6) + em;
 }
 
 [numthreads(8, 8, 1)]
 void trace(uint3 id : SV_DispatchThreadID)
 {
-	const Consts k = K[0];
-	const Trace t = k.rt;
-	if (any(id.xy >= uint2(k.fx)))
+	if (any(id.xy >= uint2(K[0].fx)))
 		return;
 	float2 hk = Height.Load(int3(id.xy, 0));
 	const int kind = kindOf(hk.y);
@@ -230,61 +228,61 @@ void trace(uint3 id : SV_DispatchThreadID)
 	const float3 N = normalOf(kind);
 	const float3 O = P + N * 0.5;
 	const float tmin = kind == 0 ? 0.25 : 4.0; // sprites: skip their own card
-	uint s = hash(id.x * 1973u + id.y * 9277u + k.frame * 26699u) | 1u;
+	uint s = hash(id.x * 1973u + id.y * 9277u + K[0].frame * 26699u) | 1u;
 
 	float occ[12];
-	[unroll] for (int i = 0; i < 12; i++) {
+	[loop] for (int i = 0; i < 12; i++) { // not unrolled: one ray query in the shader instead of 12
 		occ[i] = 0.0;
-		if ((t.effects & 1u) && i < t.shadowed) {
-			float3 L3 = worldPos(t.light_pos[i].xy, t.light_height[i]);
+		if ((RT.effects & 1u) && i < RT.shadowed) {
+			float3 L3 = worldPos(RT.light_pos[i].xy, RT.light_height[i]);
 			float3 V = L3 - P;
-			if ((V.x * V.x + 0.64 * V.z * V.z + 0.1 * V.y * V.y) / (t.light_pos[i].z * t.light_pos[i].z) < t.reach2) {
-				for (int r = 0; r < t.shadow_rays; r++) {
-					float3 D = L3 + inSphere(s) * t.light_size - O;
+			if ((V.x * V.x + 0.64 * V.z * V.z + 0.1 * V.y * V.y) / (RT.light_pos[i].z * RT.light_pos[i].z) < RT.reach2) {
+				for (int r = 0; r < RT.shadow_rays; r++) {
+					float3 D = L3 + inSphere(s) * RT.light_size - O;
 					float len = length(D);
 					occ[i] += blocked(O, D / len, tmin, len - 1.0) ? 1.0 : 0.0;
 				}
-				occ[i] /= float(t.shadow_rays);
+				occ[i] /= float(RT.shadow_rays);
 			}
 		}
 	}
 
 	float ao = 0.0;
-	if (t.effects & 2u) {
-		for (int r = 0; r < t.ao_rays; r++) {
+	if (RT.effects & 2u) {
+		for (int r = 0; r < RT.ao_rays; r++) {
 			float3 Nh;
-			float d = closest(O, cosineDir(N, s), tmin, t.ao_radius, Nh);
-			ao += d >= 0.0 ? 1.0 - d / t.ao_radius : 0.0;
+			float d = closest(O, cosineDir(N, s), tmin, RT.ao_radius, Nh);
+			ao += d >= 0.0 ? 1.0 - d / RT.ao_radius : 0.0;
 		}
-		ao /= float(t.ao_rays);
+		ao /= float(RT.ao_rays);
 	}
 
 	float3 gi = 0.0;
-	if (t.effects & 4u) {
-		for (int r = 0; r < t.gi_rays; r++) {
+	if (RT.effects & 4u) {
+		for (int r = 0; r < RT.gi_rays; r++) {
 			float3 D = cosineDir(N, s), Nh;
-			float d = closest(O, D, tmin, t.gi_reach, Nh);
+			float d = closest(O, D, tmin, RT.gi_reach, Nh);
 			if (d >= 0.0)
 				gi += radiance(O + D * d, Nh);
 		}
-		gi /= float(t.gi_rays);
+		gi /= float(RT.gi_rays);
 	}
 
 	float4 refl = 0.0;
-	if ((t.effects & 8u) && kind == 0 && tag > 0.75) { // floors: the view ray (along -C) mirrored about the ground
-		float3 D = normalize(float3(0.0, 1.0, 2.0) + inSphere(s) * t.gloss), Nh;
-		float d = closest(O, D, 0.25, t.refl_length, Nh);
+	if ((RT.effects & 8u) && kind == 0 && tag > 0.75) { // floors: the view ray (along -C) mirrored about the ground
+		float3 D = normalize(float3(0.0, 1.0, 2.0) + inSphere(s) * RT.gloss), Nh;
+		float d = closest(O, D, 0.25, RT.refl_length, Nh);
 		if (d >= 0.0)
-			refl = float4(radiance(O + D * d, Nh), 1.0 - d / t.refl_length);
+			refl = float4(radiance(O + D * d, Nh), 1.0 - d / RT.refl_length);
 	}
 
 	// History: where this surface was last trace (moved with the world scroll), if it's the same surface.
 	float w = 1.0;
-	float2 puv = gameToUV(orthoToPersp(perspToOrtho(pp, hk.x) - t.shift, hk.x));
-	if (!k.reset && all(puv > 0.0) && all(puv < 1.0)) {
-		float2 ph = Hist5.Load(int3(puv * k.fx, 0)).xy;
+	float2 puv = gameToUV(orthoToPersp(perspToOrtho(pp, hk.x) - RT.shift, hk.x));
+	if (!K[0].reset && all(puv > 0.0) && all(puv < 1.0)) {
+		float2 ph = Hist5.Load(int3(puv * K[0].fx, 0)).xy;
 		if (abs(ph.x - hk.x) < 3.0 + 0.05 * hk.x && abs(ph.y - hk.y) < 0.5)
-			w = t.temporal;
+			w = RT.temporal;
 	}
 	float4 h0 = 0, h1 = 0, h2 = 0, h3 = 0, h4 = 0;
 	if (w < 1.0) {
@@ -303,10 +301,9 @@ void trace(uint3 id : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void resolve(uint3 id : SV_DispatchThreadID)
 {
-	const Consts k = K[0];
-	if (any(id.xy >= uint2(k.fx)))
+	if (any(id.xy >= uint2(K[0].fx)))
 		return;
-	const int2 last = int2(k.fx) - 1;
+	const int2 last = int2(K[0].fx) - 1;
 	float2 c = Cur5[id.xy].xy;
 	float4 s0 = 0, s1 = 0, s2 = 0, gi = 0, rf = 0;
 	float ws = 0.0, wg = 0.0;

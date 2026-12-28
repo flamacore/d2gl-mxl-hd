@@ -57,6 +57,8 @@ namespace d2gl {
 #define TEXTURE_SLOT_TAA 21
 #define TEXTURE_SLOT_TAA_OUT 22
 #define TEXTURE_SLOT_RT 23 // and 24: ray-traced bounced light + AO, reflections (rt_bridge)
+#define TEXTURE_SLOT_AIR 25 // light shafts, sun shadow
+#define TEXTURE_SLOT_MIST 26
 
 #define TEXTURE_SLOT_LUT 11
 #define TEXTURE_SLOT_CURSOR 12
@@ -159,6 +161,7 @@ class Context {
 	std::unique_ptr<Texture> m_game_texture;
 	std::unique_ptr<UniformBuffer> m_game_color_ubo;
 	std::unique_ptr<Pipeline> m_game_pipeline;
+	bool m_xbr = false; // the sprite filter m_game_pipeline was built with
 	std::unique_ptr<FrameBuffer> m_game_framebuffer;
 	std::unique_ptr<Pipeline> m_movie_pipeline;
 
@@ -202,6 +205,7 @@ class Context {
 	void setPersp(glm::vec4 p, glm::vec4 k, glm::vec4 player);
 	PointLights m_point_lights;
 	std::unique_ptr<FrameBuffer> m_shadow_framebuffer;
+	std::unique_ptr<Pipeline> m_trace_pipeline; // lighting.glsl's trace pass
 	glm::uvec2 m_shadow_size = { 0, 0 }; // effects resolution (App.fx_scale): 2D masks and traced shadows
 	std::vector<Vertex> m_casters; // world sprites that cast shadows this frame (color2 = packed foot point)
 	size_t m_wall_start = SIZE_MAX; // first caster of the wall tile being drawn
@@ -213,6 +217,7 @@ public:
 	static void renderThread(void* context);
 
 	void onResize(glm::uvec2 w_size, glm::uvec2 g_size, uint32_t bpp = 8);
+	void createGamePipeline();
 	void createShadowBuffer(glm::uvec2 game_size); // at the effects resolution (App.fx_scale)
 	void onShaderChange();
 	void onStageChange();

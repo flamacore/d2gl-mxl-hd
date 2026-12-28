@@ -247,24 +247,7 @@ Context::Context()
 		game_ubo_ci.variables = { { "palette", 256 * sizeof(glm::vec4) }, { "gamma", 256 * sizeof(glm::vec4) } };
 		m_game_color_ubo = Context::createUniformBuffer(game_ubo_ci);
 
-		PipelineCreateInfo game_pipeline_ci = { "glide" };
-		game_pipeline_ci.version = { 3, 3 };
-		game_pipeline_ci.shader = g_shader_glide;
-		game_pipeline_ci.bindings = {
-			{ BindingType::UniformBuffer, "ubo_Colors", m_game_color_ubo->getBinding() },
-			{ BindingType::Texture, "u_Texture", TEXTURE_SLOT_DEFAULT, &m_glide_texture },
-		};
-		game_pipeline_ci.attachment_blends.clear();
-		for (auto& blend : g_blend_types) {
-			const auto hd_punch = (blend.second.second == BlendType::One_Zero) ? BlendType::One_Zero : BlendType::Zero_One;
-			// Opaque draws alpha-blend so soft sprite edges (shader alpha < 1) blend; everything else writes alpha 1.
-			const auto color = (blend.second.second == BlendType::One_Zero) ? BlendType::SAlpha_OneMinusSAlpha : blend.second.second;
-			const auto height = (blend.second.second == BlendType::One_Zero) ? BlendType::SAlpha_OneMinusSAlpha : BlendType::Zero_One; // opaque only
-			// emission: opaque draws replace it (a wall in front hides the fire behind it from bloom), the rest add
-			const auto emit = (blend.second.second == BlendType::One_Zero) ? BlendType::One_Zero : BlendType::One_One_AlphaSet;
-			game_pipeline_ci.attachment_blends.push_back({ color, BlendType::SAlpha_OneMinusSAlpha, BlendType::SAlpha_OneMinusSAlpha, hd_punch, color, emit, height, height });
-		}
-		m_game_pipeline = Context::createPipeline(game_pipeline_ci);
+		createGamePipeline();
 
 		PipelineCreateInfo hdtext_pipeline_ci = { "hdtext" };
 		hdtext_pipeline_ci.shader = g_shader_hdtext;
@@ -327,11 +310,17 @@ Context::Context()
 			{ BindingType::FBTexture, "u_ShadowTexture", TEXTURE_SLOT_SHADOW, &m_shadow_framebuffer, 0 },
 			{ BindingType::FBTexture, "u_ShadowTexture2", TEXTURE_SLOT_SHADOW2, &m_shadow_framebuffer, 1 },
 			{ BindingType::FBTexture, "u_ShadowTexture3", TEXTURE_SLOT_SHADOW3, &m_shadow_framebuffer, 2 },
+			{ BindingType::FBTexture, "u_AirTexture", TEXTURE_SLOT_AIR, &m_shadow_framebuffer, 3 },
+			{ BindingType::FBTexture, "u_MistTexture", TEXTURE_SLOT_MIST, &m_shadow_framebuffer, 4 },
 		};
 		m_lighting_pipeline = Context::createPipeline(lighting_pipeline_ci);
 		m_lighting_pipeline->setUniformMat4f("u_MVP", glm::ortho(-1.0f, 1.0f, -1.0f, 1.0f));
 		m_lighting_pipeline->setUniform1i("u_RTGI", TEXTURE_SLOT_RT); // bound by rtbridge::rayTrace
 		m_lighting_pipeline->setUniform1i("u_RTRefl", TEXTURE_SLOT_RT + 1);
+		const std::string trace_source = std::string("#define TRACE 1\n") + g_shader_lighting;
+		lighting_pipeline_ci.shader = trace_source.c_str();
+		m_trace_pipeline = Context::createPipeline(lighting_pipeline_ci);
+		m_trace_pipeline->setUniformMat4f("u_MVP", glm::ortho(-1.0f, 1.0f, -1.0f, 1.0f));
 
 		PipelineCreateInfo taa_pipeline_ci = { "taa" };
 		taa_pipeline_ci.shader = g_shader_taa;
@@ -458,8 +447,12 @@ void Context::renderThread(void* context)
 
 		Vertex::bindingDescription();
 		if (ISGLIDE3X()) {
+			if (ctx->m_xbr == App.sprite_filter.steer) { // the other filter was picked in the menu
+				ctx->createGamePipeline();
+				ctx->m_game_pipeline->setUniformMat4f("u_MVP", glm::ortho(0.0f, (float)cmd->m_game_size.x, (float)cmd->m_game_size.y, 0.0f));
+			}
 			const auto sf = glm::vec4(App.sprite_filter.active ? App.sprite_filter.strength.value : 0.0f, 1.0f / (2.0f * App.sprite_filter.sigma.value * App.sprite_filter.sigma.value),
-				App.lighting.active ? App.lighting.effects.value : 1.0f, App.sprite_filter.steer ? 1.0f : 0.0f);
+				App.lighting.active ? App.lighting.effects.value : 1.0f, 0.0f);
 			if (ctx->m_sprite_filter_data != sf) {
 				ctx->m_game_pipeline->setUniformVec4f("u_SpriteFilter", sf);
 				ctx->m_sprite_filter_data = sf;
@@ -586,10 +579,7 @@ void Context::renderThread(void* context)
 					break;
 				case CommandType::Lighting: {
 					const auto light_data = glm::vec4(App.lighting.intensity.value, App.lighting.radius.value, App.lighting.darkness.value, App.ao.active ? App.ao.strength.value : 0.0f);
-					if (ctx->m_lighting_data != light_data) {
-						ctx->m_lighting_pipeline->setUniformVec4f("u_Lighting", light_data);
-						ctx->m_lighting_data = light_data;
-					}
+					ctx->m_lighting_data = light_data;
 					ctx->m_prefx_texture->fillFromBuffer(ctx->m_game_framebuffer); // scene copy: the pass rewrites attachment 0
 					ctx->m_game_framebuffer->getTexture(4)->bind(true); // albedo: bounced light tint, puddles
 					glGenerateMipmap(GL_TEXTURE_2D);
@@ -792,72 +782,80 @@ void Context::renderThread(void* context)
 					}
 					const bool rt_shadows = rt && App.rt.shadows, rt_ao = rt && App.rt.ao, rt_gi = rt && App.rt.gi, rt_refl = rt && App.rt.refl;
 
-					FrameBuffer::setDrawBuffer(0);
-					ctx->bindPipeline(ctx->m_lighting_pipeline); // program change also resets the game pipeline blend cache
-					ctx->m_lighting_pipeline->setUniformVec4f("u_RT", { 0.0f, rt_ao ? App.rt.ao_strength.value : 0.0f, rt_gi ? App.rt.gi_strength.value : 0.0f, rt_refl ? App.rt.refl_strength.value : 0.0f });
-					ctx->m_lighting_pipeline->setUniform1i("u_BlobCount", blob_count);
-					ctx->m_lighting_pipeline->setUniform1f("u_BlobStrength", App.shadows.contact.value);
-					if (blob_count)
-						ctx->m_lighting_pipeline->setUniformVec4fv("u_Blobs", blobs, blob_count);
-					ctx->m_lighting_pipeline->setUniformVec4f("u_GameSize", { gs, 0.0f, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_AOParams", { App.ao.contact.value, App.ao.contact_length.value, App.ao.cavity.value, App.ao.cavity_radius.value });
-					ctx->m_lighting_pipeline->setUniform1f("u_AOBlur", App.ao.blur.value);
-					const float lod = 4.0f + log2f((float)RENDERSCALE()); // ~16 game px
-					ctx->m_lighting_pipeline->setUniformVec4f("u_GI", { App.gi.active && !rt_gi ? App.gi.strength.value : 0.0f, lod, 1.0f / (App.gi.reach.value * App.gi.reach.value), 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Depth", { App.depth.active ? 1.0f : 0.0f, (traced && App.shadows.active) ? App.shadows.strength.value : 0.0f, App.depth.thickness.value, (traced && App.shadows.active) ? (float)pl.shadowed : 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Origin", { pl.origin, 0.0f, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Depth2", { App.shadows.softness.value, App.shadows.reach.value * App.shadows.reach.value, App.depth.fog.value, App.lighting.relief_objects.value });
-					ctx->m_lighting_pipeline->setUniform1i("u_DepthDebug", App.depth.active && App.depth.debug ? 1 : 0);
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Persp", cam.p);
-					ctx->m_lighting_pipeline->setUniformVec4f("u_PerspK", cam.k);
-					ctx->m_lighting_pipeline->setUniformVec4f("u_POM", { App.pom.active ? App.pom.depth.value : 0.0f, 0.0f, 0.0f, 0.0f });
-					static const auto fog_t0 = std::chrono::steady_clock::now(); // the mist drifts in real time
-					const float fog_t = std::chrono::duration<float>(std::chrono::steady_clock::now() - fog_t0).count();
-					const float cave = App.air.active ? App.air.cave_mist.value * (1.0f - ctx->m_outdoor) : 0.0f; // indoors: denser, reaching further in
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Fog", { App.fog.active ? App.fog.density.value * (1.0f + cave) : 0.0f, App.fog.height.value, fog_t, App.fog.start.value * (1.0f - 0.5f * cave) });
-					const float rad = 0.0174533f;
-					const float az = App.sun.direction.value * rad, el = App.sun.elevation.value * rad;
-					const bool d3 = App.depth.active;
-					ctx->m_lighting_pipeline->setUniform1f("u_Frame", TEMPORAL() ? (float)(frame_no % 64) : 0.0f);
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Bloom", { App.glow.active ? App.glow.strength.value : 0.0f, App.glow.radius.value, App.glow.active ? App.glow.halos.value : 0.0f, log2f((float)RENDERSCALE()) });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Sun", { cosf(az) * cosf(el), sinf(el), sinf(az) * cosf(el), App.sun.active && d3 ? App.sun.strength.value * ctx->m_outdoor : 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Sun2", { App.sun.clouds.value, 0.0f, 0.0f, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_SSAO", { App.ssao.active && d3 && !rt_ao ? App.ssao.strength.value : 0.0f, App.ssao.radius.value, 0.0f, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_SSR", { App.ssr.active && d3 && !rt_refl ? App.ssr.strength.value : 0.0f, App.ssr.gloss.value, App.specular.active && d3 ? App.specular.strength.value : 0.0f, App.specular.shininess.value });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Haze", { App.haze.active ? App.haze.strength.value : 0.0f, App.haze.start.value, 0.0f, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Tint", { glm::mix(glm::vec3(1.0f), ctx->m_air_tint, App.air.active ? App.air.strength.value : 0.0f), 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Round", { App.round.active ? App.round.strength.value : 0.0f, App.round.reach.value, 0.0f, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Shafts", { App.shafts.active && d3 ? App.shafts.strength.value : 0.0f, App.shafts.sun.value, 0.0f, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Particles", { App.particles.active && d3 ? App.particles.density.value : 0.0f, App.particles.brightness.value, App.particles.fireflies.value, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Water", { App.water.active && d3 ? App.water.strength.value : 0.0f, App.water.size.value, App.water.speed.value, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Rim", { App.rim.active ? App.rim.strength.value : 0.0f, App.rim.width.value, 0.0f, 0.0f });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_Wet", { App.wet.active ? ctx->m_wetness : 0.0f, App.wet.darken.value, App.wet.reflections.value, App.wet.length.value });
-					ctx->m_lighting_pipeline->setUniformVec4f("u_ShadowParams", { (float)shadowed, App.shadows.strength.value, App.shadows.reach.value, App.lighting.relief.value });
-					ctx->m_lighting_pipeline->setUniform1i("u_LightCount", pl.count);
-					if (pl.count) {
-						ctx->m_lighting_pipeline->setUniformVec4fv("u_LightPos", pl.u_pos, pl.count);
-						ctx->m_lighting_pipeline->setUniformVec4fv("u_LightColor", pl.u_color, pl.count);
-						ctx->m_lighting_pipeline->setUniformVec4fv("u_LightHeight", pl.u_height, pl.count);
+					// 3D shadows of the lights and the sun, light shafts and mist are soft and need many height reads: traced once at
+					// the effects resolution, the full-size pass below reads them back.
+					const bool trace_shadows = traced && App.shadows.active && pl.shadowed > 0 && !rt_shadows; // ray traced: the masks are filled
+					const bool trace_pass = trace_shadows || App.fog.active || (traced && (App.shafts.active || App.sun.active));
+					for (Pipeline* lp : { ctx->m_trace_pipeline.get(), ctx->m_lighting_pipeline.get() }) { // the last one stays bound
+						if (lp == ctx->m_trace_pipeline.get() && !trace_pass)
+							continue;
+						lp->setUniformVec4f("u_Lighting", light_data);
+						lp->setUniformVec4f("u_RT", { 0.0f, rt_ao ? App.rt.ao_strength.value : 0.0f, rt_gi ? App.rt.gi_strength.value : 0.0f, rt_refl ? App.rt.refl_strength.value : 0.0f });
+						lp->setUniform1i("u_BlobCount", blob_count);
+						lp->setUniform1f("u_BlobStrength", App.shadows.contact.value);
+						if (blob_count)
+							lp->setUniformVec4fv("u_Blobs", blobs, blob_count);
+						lp->setUniformVec4f("u_GameSize", { gs, 0.0f, 0.0f });
+						lp->setUniformVec4f("u_AOParams", { App.ao.contact.value, App.ao.contact_length.value, App.ao.cavity.value, App.ao.cavity_radius.value });
+						lp->setUniform1f("u_AOBlur", App.ao.blur.value);
+						const float lod = 4.0f + log2f((float)RENDERSCALE()); // ~16 game px
+						lp->setUniformVec4f("u_GI", { App.gi.active && !rt_gi ? App.gi.strength.value : 0.0f, lod, 1.0f / (App.gi.reach.value * App.gi.reach.value), 0.0f });
+						lp->setUniformVec4f("u_Depth", { App.depth.active ? 1.0f : 0.0f, (traced && App.shadows.active) ? App.shadows.strength.value : 0.0f, App.depth.thickness.value, (traced && App.shadows.active) ? (float)pl.shadowed : 0.0f });
+						lp->setUniformVec4f("u_Origin", { pl.origin, 0.0f, 0.0f });
+						lp->setUniformVec4f("u_Depth2", { App.shadows.softness.value, App.shadows.reach.value * App.shadows.reach.value, App.depth.fog.value, App.lighting.relief_objects.value });
+						lp->setUniform1i("u_DepthDebug", App.depth.active && App.depth.debug ? 1 : 0);
+						lp->setUniformVec4f("u_Persp", cam.p);
+						lp->setUniformVec4f("u_PerspK", cam.k);
+						lp->setUniformVec4f("u_POM", { App.pom.active ? App.pom.depth.value : 0.0f, 0.0f, 0.0f, 0.0f });
+						static const auto fog_t0 = std::chrono::steady_clock::now(); // the mist drifts in real time
+						const float fog_t = std::chrono::duration<float>(std::chrono::steady_clock::now() - fog_t0).count();
+						const float cave = App.air.active ? App.air.cave_mist.value * (1.0f - ctx->m_outdoor) : 0.0f; // indoors: denser, reaching further in
+						lp->setUniformVec4f("u_Fog", { App.fog.active ? App.fog.density.value * (1.0f + cave) : 0.0f, App.fog.height.value, fog_t, App.fog.start.value * (1.0f - 0.5f * cave) });
+						const float rad = 0.0174533f;
+						const float az = App.sun.direction.value * rad, el = App.sun.elevation.value * rad;
+						const bool d3 = App.depth.active;
+						lp->setUniform1f("u_Frame", TEMPORAL() ? (float)(frame_no % 64) : 0.0f);
+						lp->setUniformVec4f("u_Bloom", { App.glow.active ? App.glow.strength.value : 0.0f, App.glow.radius.value, App.glow.active ? App.glow.halos.value : 0.0f, log2f((float)RENDERSCALE()) });
+						lp->setUniformVec4f("u_Sun", { cosf(az) * cosf(el), sinf(el), sinf(az) * cosf(el), App.sun.active && d3 ? App.sun.strength.value * ctx->m_outdoor : 0.0f });
+						lp->setUniformVec4f("u_Sun2", { App.sun.clouds.value, 0.0f, 0.0f, 0.0f });
+						lp->setUniformVec4f("u_SSAO", { App.ssao.active && d3 && !rt_ao ? App.ssao.strength.value : 0.0f, App.ssao.radius.value, 0.0f, 0.0f });
+						lp->setUniformVec4f("u_SSR", { App.ssr.active && d3 && !rt_refl ? App.ssr.strength.value : 0.0f, App.ssr.gloss.value, App.specular.active && d3 ? App.specular.strength.value : 0.0f, App.specular.shininess.value });
+						lp->setUniformVec4f("u_Haze", { App.haze.active ? App.haze.strength.value : 0.0f, App.haze.start.value, 0.0f, 0.0f });
+						lp->setUniformVec4f("u_Tint", { glm::mix(glm::vec3(1.0f), ctx->m_air_tint, App.air.active ? App.air.strength.value : 0.0f), 0.0f });
+						lp->setUniformVec4f("u_Round", { App.round.active ? App.round.strength.value : 0.0f, App.round.reach.value, 0.0f, 0.0f });
+						lp->setUniformVec4f("u_Shafts", { App.shafts.active && d3 ? App.shafts.strength.value : 0.0f, App.shafts.sun.value, 0.0f, 0.0f });
+						lp->setUniformVec4f("u_Particles", { App.particles.active && d3 ? App.particles.density.value : 0.0f, App.particles.brightness.value, App.particles.fireflies.value, 0.0f });
+						lp->setUniformVec4f("u_Water", { App.water.active && d3 ? App.water.strength.value : 0.0f, App.water.size.value, App.water.speed.value, 0.0f });
+						lp->setUniformVec4f("u_Rim", { App.rim.active ? App.rim.strength.value : 0.0f, App.rim.width.value, 0.0f, 0.0f });
+						lp->setUniformVec4f("u_Wet", { App.wet.active ? ctx->m_wetness : 0.0f, App.wet.darken.value, App.wet.reflections.value, App.wet.length.value });
+						lp->setUniformVec4f("u_ShadowParams", { (float)shadowed, App.shadows.strength.value, App.shadows.reach.value, App.lighting.relief.value });
+						lp->setUniform1i("u_LightCount", pl.count);
+						if (pl.count) {
+							lp->setUniformVec4fv("u_LightPos", pl.u_pos, pl.count);
+							lp->setUniformVec4fv("u_LightColor", pl.u_color, pl.count);
+							lp->setUniformVec4fv("u_LightHeight", pl.u_height, pl.count);
+						}
+						const bool full = lp == ctx->m_lighting_pipeline.get();
+						lp->setUniformVec4f("u_Trace", full ? glm::vec4(0.0f, 0.0f, 0.0f, trace_pass ? 1.0f : 0.0f) : glm::vec4(glm::vec2(fxSize(cmd->m_game_size)) / gs, 0.0f, trace_shadows ? 1.0f : 0.0f));
 					}
-					// 3D shadows are soft: traced once into the shadow masks at the effects resolution (each costs ~100 height
-					// reads per light), and the full-size pass below reads them back.
-					const bool trace_pass = traced && App.shadows.active && pl.shadowed > 0 && !rt_shadows; // ray traced: the masks are filled
 					if (trace_pass) {
 						if (ctx->m_shadow_size != fxSize(cmd->m_game_size)) { // effects resolution changed in the menu
 							ctx->createShadowBuffer(cmd->m_game_size);
 							ctx->bindFrameBuffer(ctx->m_game_framebuffer, false); // re-binds the lighting pass's own target below
 						}
 						ctx->bindFrameBuffer(ctx->m_shadow_framebuffer, false);
-						FrameBuffer::setDrawBuffers(3);
+						GLenum targets[5];
+						for (GLenum i = 0; i < 5; i++) // masks the ray tracing or the 2D shadows filled stay as they are
+							targets[i] = i < 3 && !trace_shadows ? GL_NONE : GL_COLOR_ATTACHMENT0 + i;
+						glDrawBuffers(5, targets);
 						ctx->setViewport(ctx->m_shadow_size);
-						ctx->m_lighting_pipeline->setUniformVec4f("u_Trace", { 1.0f, glm::vec2(ctx->m_shadow_size) / gs, 0.0f });
+						ctx->bindPipeline(ctx->m_trace_pipeline);
 						ctx->drawQuad();
-						ctx->m_lighting_pipeline->setUniformVec4f("u_Trace", { 0.0f, 0.0f, 0.0f, 1.0f });
 						ctx->bindFrameBuffer(ctx->m_game_framebuffer, false);
-						FrameBuffer::setDrawBuffer(0);
 						ctx->setViewport(cmd->m_game_size * RENDERSCALE());
-					} else
-						ctx->m_lighting_pipeline->setUniformVec4f("u_Trace", glm::vec4(0.0f));
+					}
+					FrameBuffer::setDrawBuffer(0);
+					ctx->bindPipeline(ctx->m_lighting_pipeline); // program change also resets the game pipeline blend cache
 					ctx->drawQuad();
 					ctx->bindPipeline(ctx->m_game_pipeline, command->index);
 					FrameBuffer::setDrawBuffers(ctx->m_game_framebuffer->getAttachmentCount());
@@ -1022,6 +1020,33 @@ void Context::renderThread(void* context)
 		ReleaseSemaphore(ctx->m_semaphore_gpu[i], 1, NULL);
 }
 
+// The sprite shader holds one filter, chosen when it's built: with both in it the steering kernel costs twice as much.
+void Context::createGamePipeline()
+{
+	m_xbr = !App.sprite_filter.steer;
+	const std::string source = std::string(m_xbr ? "#define XBR 1\n" : "") + g_shader_glide;
+	PipelineCreateInfo game_pipeline_ci = { "glide" };
+	game_pipeline_ci.version = { 3, 3 };
+	game_pipeline_ci.shader = source.c_str();
+	game_pipeline_ci.bindings = {
+		{ BindingType::UniformBuffer, "ubo_Colors", m_game_color_ubo->getBinding() },
+		{ BindingType::Texture, "u_Texture", TEXTURE_SLOT_DEFAULT, &m_glide_texture },
+	};
+	game_pipeline_ci.attachment_blends.clear();
+	for (auto& blend : g_blend_types) {
+		const auto hd_punch = (blend.second.second == BlendType::One_Zero) ? BlendType::One_Zero : BlendType::Zero_One;
+		// Opaque draws alpha-blend so soft sprite edges (shader alpha < 1) blend; everything else writes alpha 1.
+		const auto color = (blend.second.second == BlendType::One_Zero) ? BlendType::SAlpha_OneMinusSAlpha : blend.second.second;
+		const auto height = (blend.second.second == BlendType::One_Zero) ? BlendType::SAlpha_OneMinusSAlpha : BlendType::Zero_One; // opaque only
+		// emission: opaque draws replace it (a wall in front hides the fire behind it from bloom), the rest add
+		const auto emit = (blend.second.second == BlendType::One_Zero) ? BlendType::One_Zero : BlendType::One_One_AlphaSet;
+		game_pipeline_ci.attachment_blends.push_back({ color, BlendType::SAlpha_OneMinusSAlpha, BlendType::SAlpha_OneMinusSAlpha, hd_punch, color, emit, height, height });
+	}
+	m_game_pipeline = Context::createPipeline(game_pipeline_ci);
+	m_jitter_loc = m_persp_loc = -2;
+	m_sprite_filter_data = glm::vec4(-1.0f);
+}
+
 void Context::createShadowBuffer(glm::uvec2 game_size)
 {
 	FrameBufferCreateInfo shadow_framebuffer_ci;
@@ -1031,6 +1056,8 @@ void Context::createShadowBuffer(glm::uvec2 game_size)
 		{ TEXTURE_SLOT_SHADOW, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_RGBA8, GL_RGBA } },
 		{ TEXTURE_SLOT_SHADOW2, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_RGBA8, GL_RGBA } },
 		{ TEXTURE_SLOT_SHADOW3, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_RGBA8, GL_RGBA } },
+		{ TEXTURE_SLOT_AIR, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_NEAREST, GL_NEAREST }, { GL_RGBA16F, GL_RGBA } }, // the trace pass's light shafts and sun shadow
+		{ TEXTURE_SLOT_MIST, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_NEAREST, GL_NEAREST }, { GL_RGBA16F, GL_RGBA } },
 	};
 	m_shadow_framebuffer = Context::createFrameBuffer(shadow_framebuffer_ci);
 }

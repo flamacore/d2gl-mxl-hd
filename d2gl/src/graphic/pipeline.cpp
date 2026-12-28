@@ -161,12 +161,10 @@ GLint Pipeline::getUniformLocation(const std::string& name)
 		return m_uniform_cache[name];
 
 	int location = glGetUniformLocation(m_id, name.c_str());
-	if (location == -1) {
+	if (location == -1)
 		error("Uniform (%s) not found!", name.c_str());
-		return -1;
-	}
 
-	m_uniform_cache.insert({ name, location });
+	m_uniform_cache.insert({ name, location }); // -1 too: programs that don't use a uniform ignore it
 	return location;
 }
 

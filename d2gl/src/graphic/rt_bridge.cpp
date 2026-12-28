@@ -342,7 +342,7 @@ bool rayTrace(glm::uvec2 size, glm::uvec2 fx, GLuint game_fbo, GLuint shadow_fbo
 	// shadow masks into the game's (back to OpenGL rows), where the lighting pass reads its own traced ones
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, s_img.shadow_fbo);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, shadow_fbo);
-	for (GLenum i = 0; i < 3; i++) {
+	for (GLenum i = 0; i < 3 && (rt.effects & 1); i++) {
 		glReadBuffer(GL_COLOR_ATTACHMENT0 + i);
 		const GLenum db = GL_COLOR_ATTACHMENT0 + i;
 		glDrawBuffers(1, &db);

@@ -11,20 +11,38 @@ layout(location = 1) in vec2 TexCoord;
 
 uniform mat4 u_MVP;
 
+uniform sampler2D u_SceneTexture;
+uniform sampler2D u_AlbedoTexture;
+uniform vec4 u_Lighting;
+
 out vec2 v_TexCoord;
+flat out float v_Ambient;
 
 void main()
 {
 	gl_Position = u_MVP * vec4(Position, 0.0, 1.0);
 	v_TexCoord = TexCoord;
+	// How lit the scene is overall (daylight, night, a dark cave): the game's image against its unlit colors, a few taps
+	// spread over the screen.
+	float k = 0.0, a = 0.0;
+	for (int i = 0; i < 9; i++) {
+		vec2 uv = vec2(0.2 + 0.3 * float(i % 3), 0.25 + 0.25 * float(i / 3));
+		k += dot(textureLod(u_SceneTexture, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
+		a += dot(textureLod(u_AlbedoTexture, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
+	}
+	v_Ambient = clamp(k / max(a, 0.05), 0.0, 1.2) * (1.0 - min(u_Lighting.z * 0.4, 0.85));
 }
 
 // =============================================================
 #elif FRAGMENT
 
 layout(location = 0) out vec4 FragColor;
-layout(location = 1) out vec4 FragColor2; // trace pass: lights 4..7
-layout(location = 2) out vec4 FragColor3; // trace pass: lights 8..11
+#ifdef TRACE // FragColor: lights 0..3
+layout(location = 1) out vec4 FragColor2; // lights 4..7
+layout(location = 2) out vec4 FragColor3; // lights 8..11
+layout(location = 3) out vec4 FragAir;    // rgb light shafts, a how much of the sun is blocked
+layout(location = 4) out vec4 FragMist;   // rgb the mist's light, a what shows through it
+#endif
 
 uniform sampler2D u_SceneTexture;
 uniform sampler2D u_AlbedoTexture;
@@ -43,6 +61,8 @@ uniform vec4 u_Origin;              // xy: camera scroll (game px): noise anchor
 uniform sampler2D u_ShadowTexture;  // rgba: occlusion of lights 0..3
 uniform sampler2D u_ShadowTexture2; // rgba: occlusion of lights 4..7
 uniform sampler2D u_ShadowTexture3; // rgba: occlusion of lights 8..11
+uniform sampler2D u_AirTexture;     // the trace pass's FragAir
+uniform sampler2D u_MistTexture;    // the trace pass's FragMist
 uniform vec4 u_ShadowParams;        // x: shadowed light count, y: strength, z: reach (light radii), w: relief
 uniform int u_BlobCount;
 uniform float u_BlobStrength;
@@ -70,10 +90,11 @@ uniform vec4 u_Tint;                // rgb: air color of the act (mist and haze)
 uniform vec4 u_Round;               // rounded characters: x strength (0 off), y reach (game px)
 uniform vec4 u_Shafts;              // light shafts: x air density (0 off), y sun shafts (0..1)
 uniform vec4 u_Particles;           // floating particles: x density (0 off), y brightness, z fireflies (0..1, outdoors at night)
-uniform vec4 u_Trace;               // x: 1 = trace pass (3D shadows of the shadowed lights into the masks), yz: mask px per game px
+uniform vec4 u_Trace;               // trace pass: xy its px per game px, w: 1 = 3D shadows of the lights too; full-size pass: w 1 = the trace pass ran
 uniform vec4 u_Water;               // x: water strength (0 off), y: ripple size (game px), z: ripple speed
 
 in vec2 v_TexCoord;
+flat in float v_Ambient; // how lit the scene is overall
 
 // Height for surface relief: brightness of the unlit surface. D2's tiles were rendered from lit 3D scenes, so
 // brightness slopes follow the stones' real bumps closely enough. Neighbours of another surface kind (a character
@@ -217,15 +238,20 @@ float vnoise(vec3 x)
 		mix(mix(hash3(i + e.yyx), hash3(i + e.xyx), f.x), mix(hash3(i + e.yxx), hash3(i + e.xxx), f.x), f.y), f.z);
 }
 
+// Where mist lies: mostly at the far edge (up the screen), some at the sides, little near the camera.
+float mistMask(vec3 Q)
+{
+	float zr = (Q.z - u_GameSize.y) / u_GameSize.y;
+	float xr = (Q.x - 0.5 * u_GameSize.x) / (0.5 * u_GameSize.x);
+	float r = length(vec2(xr * 0.75, zr > 0.0 ? zr : zr * 0.6));
+	return smoothstep(u_Fog.w, u_Fog.w + 0.45, r);
+}
+
 // Mist density at screen-space world point Q (worldPos of the current view) offset to the world by o.
 float mistDensity(vec3 Q, vec3 o)
 {
 	float H = u_Fog.y, t = u_Fog.z;
-	// mostly at the far edge (up the screen), some at the sides, little near the camera
-	float zr = (Q.z - u_GameSize.y) / u_GameSize.y;
-	float xr = (Q.x - 0.5 * u_GameSize.x) / (0.5 * u_GameSize.x);
-	float r = length(vec2(xr * 0.75, zr > 0.0 ? zr : zr * 0.6));
-	float mask = smoothstep(u_Fog.w, u_Fog.w + 0.45, r);
+	float mask = mistMask(Q);
 	if (mask <= 0.0)
 		return 0.0;
 	vec3 q = (Q + o) * vec3(1.0, 1.6, 1.0) / 80.0 + vec3(0.08, 0.015, 0.045) * t; // billows ~80 px, slow drift
@@ -236,30 +262,156 @@ float mistDensity(vec3 Q, vec3 o)
 	return mask * bank * smoothstep(0.3, 0.68, n - 0.3 * y) * (1.0 - smoothstep(0.55, 1.0, y));
 }
 
+// Ground mist: march the view ray from the top of the layer down to this pixel's surface. The ray stays on this
+// pixel, so a point at height y lies at worldPos(p, y): floors look through the whole layer, a character's legs
+// through part of it, anything above the layer through none. Lit by the nearby lights (they glow in it) over an
+// ambient taken from the surroundings and the darkness setting; brighter toward the tops.
+// Only the ground (not roofs, tagged 0.9) and things with a known height. rgb: the mist's light, a: what shows through.
+bool misty(vec2 hk, float surface) { return u_Fog.x > 0.0 && hk.x < u_Fog.y && (surface > 0.95 || hk.y > 0.5); }
+
+vec4 mist(vec2 pp, float h, float jitter, vec2 px)
+{
+	const int STEPS = 8;
+	float H = u_Fog.y;
+	// Clear air along the whole ray (the middle of the screen): the edge mask grows outward, so its ends decide.
+	if (max(mistMask(worldPos(perspToOrtho(pp, h), h)), mistMask(worldPos(perspToOrtho(pp, H), H))) <= 0.0)
+		return vec4(0.0, 0.0, 0.0, 1.0);
+	float dy = (H - h) / float(STEPS);
+	float ds = dy * 2.236; // path length per step: the ray rises 1 per sqrt(5)
+	vec3 o = vec3(-u_Origin.x, 0.0, -2.0 * u_Origin.y); // screen -> world anchored
+	vec3 env = textureLod(u_AlbedoTexture, v_TexCoord, u_GI.y + 1.0).rgb;
+	vec3 amb = mix(vec3(dot(env, vec3(0.3, 0.59, 0.11))), env, 0.35) * 1.5 * (1.0 - min(u_Lighting.z * 0.4, 0.85)) * u_Tint.rgb;
+	float T = 1.0;
+	vec3 acc = vec3(0.0);
+	// halos only from lights this stretch of mist can see: one short shadow ray from mid-layer, or a fire behind a
+	// wall glows on the wall's face
+	float hv[12];
+	vec3 Qm = worldPos(perspToOrtho(pp, 0.5 * (H + h)), 0.5 * (H + h));
+	vec2 uvh;
+	for (int i = 0; i < 12; i++) {
+		hv[i] = 1.0;
+		if (i >= u_LightCount || u_Bloom.z <= 0.0 || u_Depth.x <= 0.0)
+			continue;
+		vec3 V = worldPos(u_LightPos[i].xy, u_LightHeight[i].x) - Qm;
+		if (dot(V, V) >= 2.25 * u_LightPos[i].z * u_LightPos[i].z)
+			continue;
+		for (int s = 0; s < 3; s++)
+			hv[i] *= 1.0 - occludedAt(Qm + V * ((float(s) + jitter) * 0.28 + 0.06), px, uvh);
+	}
+	for (int k = 0; k < STEPS; k++) {
+		float y = H - (float(k) + jitter) * dy;
+		vec3 Q = worldPos(perspToOrtho(pp, y), y); // along the perspective ray
+		float sigma = 0.03 * u_Fog.x * mistDensity(Q, o);
+		if (sigma <= 0.0)
+			continue;
+		float a = 1.0 - exp(-sigma * ds);
+		// halos: the mist around each of the strongest lights glows, out to 1.5 radii from the light itself
+		vec3 halo = vec3(0.0);
+		for (int i = 0; i < min(u_LightCount, 12) && u_Bloom.z > 0.0; i++) {
+			vec3 V = worldPos(u_LightPos[i].xy, u_Depth.x > 0.0 ? u_LightHeight[i].x : 40.0) - Q;
+			float x = dot(V, V) / (2.25 * u_LightPos[i].z * u_LightPos[i].z);
+			halo += u_LightColor[i].rgb * u_LightPos[i].w * max(1.0 - x, 0.0) / (1.0 + 12.0 * x) * hv[i];
+		}
+		acc += T * a * (amb * (0.6 + 0.4 * y / H) + halo * (u_Bloom.z * u_Lighting.x * 0.6));
+		T *= 1.0 - a;
+	}
+	return vec4(acc, T);
+}
+
+// Light shafts: thin air lit by the strongest lights and the sun, marched along this pixel's view ray from its surface
+// up to 120 game px. Which lights shaft is decided on the CPU (sticky slots that fade, so they don't pop as lights come
+// and go). Each sample checks a short shadow ray toward the light, so walls and characters cut dark
+// stripes into the glow: beams through doorways, past pillars, between trees.
+vec3 shafts(vec2 pp, float h, float jitter, vec2 px)
+{
+	if (u_Shafts.x <= 0.0 || u_Depth.x <= 0.0 || h >= 120.0)
+		return vec3(0.0);
+	const int STEPS = 6;
+	float dy = (120.0 - h) / float(STEPS);
+	float k_out = u_Shafts.x * u_Lighting.x * dy * 0.012;
+	vec3 acc = vec3(0.0);
+	vec2 uvd;
+	for (int k = 0; k < STEPS; k++) {
+		float y = h + (float(k) + jitter) * dy;
+		vec3 Q = worldPos(perspToOrtho(pp, y), y);
+		for (int i = 0; i < u_LightCount; i++) {
+			float sw = u_LightHeight[i].y;
+			if (sw <= 0.0)
+				continue;
+			vec3 L3 = worldPos(u_LightPos[i].xy, u_LightHeight[i].x);
+			vec3 V = L3 - Q;
+			float x = dot(V, V) / (4.0 * u_LightPos[i].z * u_LightPos[i].z); // out to 2 radii
+			if (x >= 1.0)
+				continue;
+			float g = u_LightPos[i].w * (1.0 - x) * (1.0 - x) / (1.0 + 10.0 * x) * sw * k_out;
+			float vis = 1.0;
+			for (int s = 0; s < 4 && g > 5e-4; s++) // under an eighth of a colour step: lit or not makes no difference
+				vis *= 1.0 - occludedAt(Q + V * ((float(s) + jitter) * 0.22 + 0.04), px, uvd);
+			acc += u_LightColor[i].rgb * (g * vis);
+		}
+		if (u_Sun.w > 0.0 && u_Shafts.y > 0.0) {
+			float vis = 1.0;
+			for (int s = 0; s < 4; s++)
+				vis *= 1.0 - occludedAt(Q + u_Sun.xyz * ((float(s) + jitter) * 50.0 + 4.0), px, uvd);
+			acc += vec3(0.35) * v_Ambient * u_Tint.rgb * (u_Sun.w * u_Shafts.y * k_out * vis);
+		}
+	}
+	return acc;
+}
+
+// The trace pass's soft images read at full size: the four texels around, those on another surface (a character in
+// front of the floor) weighted out by their height, so nothing bleeds over outlines.
+void airAt(float h, out vec4 air, out vec4 fog)
+{
+	vec2 sz = vec2(textureSize(u_AirTexture, 0));
+	vec2 q = v_TexCoord * sz - 0.5, f = fract(q);
+	air = vec4(0.0), fog = vec4(0.0);
+	float ws = 0.0;
+	for (int i = 0; i < 4; i++) {
+		ivec2 o = ivec2(i & 1, i >> 1), c = clamp(ivec2(floor(q)) + o, ivec2(0), ivec2(sz) - 1);
+		float hc = textureLod(u_HeightTexture, (vec2(c) + 0.5) / sz, 0.0).x; // what the pass read there
+		float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y) * exp(-0.2 * abs(hc - h)) + 1e-4;
+		air += texelFetch(u_AirTexture, c, 0) * w;
+		fog += texelFetch(u_MistTexture, c, 0) * w;
+		ws += w;
+	}
+	air /= ws, fog /= ws;
+}
+
+#ifdef TRACE
+// The trace pass: soft effects that need many height reads, once at the effects size. A program of its own: in one
+// shader with the full-size pass both run slower (the trace pass 40%).
 void main()
 {
 	vec2 pp = v_TexCoord * u_GameSize.xy;
 	vec4 hk = textureLod(u_HeightTexture, v_TexCoord, 0.0);
-	if (u_Trace.x > 0.0) {
-		vec2 tpx = 1.0 / u_GameSize.xy;
-		vec3 TP = worldPos(perspToOrtho(pp, hk.x), hk.x);
-		vec2 twq = floor(gl_FragCoord.xy - floor(u_Origin.xy * u_Trace.yz + 0.5));
-		float tj = fract(52.9829189 * fract(dot(twq, vec2(0.06711056, 0.00583715))) + u_Frame * 0.618034);
-		float o[12];
-		for (int i = 0; i < 12; i++) {
-			o[i] = 0.0;
-			if (i < int(u_Depth.w)) {
-				vec3 L3 = worldPos(u_LightPos[i].xy, u_LightHeight[i].x);
-				vec3 V = L3 - TP;
-				if ((V.x * V.x + 0.64 * V.z * V.z + 0.1 * V.y * V.y) / (u_LightPos[i].z * u_LightPos[i].z) < u_Depth2.y)
-					o[i] = traceShadow(TP, L3, tj, tpx, u_Depth2.x);
-			}
+	vec2 tpx = 1.0 / u_GameSize.xy;
+	vec3 TP = worldPos(perspToOrtho(pp, hk.x), hk.x);
+	vec2 twq = floor(gl_FragCoord.xy - floor(u_Origin.xy * u_Trace.xy + 0.5));
+	float tj = fract(52.9829189 * fract(dot(twq, vec2(0.06711056, 0.00583715))) + u_Frame * 0.618034);
+	float o[12];
+	for (int i = 0; i < 12; i++) {
+		o[i] = 0.0;
+		if (u_Trace.w > 0.0 && i < int(u_Depth.w)) {
+			vec3 L3 = worldPos(u_LightPos[i].xy, u_LightHeight[i].x);
+			vec3 V = L3 - TP;
+			if ((V.x * V.x + 0.64 * V.z * V.z + 0.1 * V.y * V.y) / (u_LightPos[i].z * u_LightPos[i].z) < u_Depth2.y)
+				o[i] = traceShadow(TP, L3, tj, tpx, u_Depth2.x);
 		}
-		FragColor = vec4(o[0], o[1], o[2], o[3]);
-		FragColor2 = vec4(o[4], o[5], o[6], o[7]);
-		FragColor3 = vec4(o[8], o[9], o[10], o[11]);
-		return;
 	}
+	FragColor = vec4(o[0], o[1], o[2], o[3]);
+	FragColor2 = vec4(o[4], o[5], o[6], o[7]);
+	FragColor3 = vec4(o[8], o[9], o[10], o[11]);
+	float sun = u_Sun.w > 0.0 && u_Depth.x > 0.0 ? traceShadow(TP, TP + u_Sun.xyz * 400.0, tj, tpx, 6.0) : 0.0;
+	FragAir = vec4(shafts(pp, hk.x, tj, tpx), sun);
+	FragMist = misty(hk.xy, textureLod(u_EmissionTexture, v_TexCoord, 0.0).a) ? mist(pp, hk.x, tj, tpx) : vec4(0.0, 0.0, 0.0, 1.0);
+}
+
+#else
+void main()
+{
+	vec2 pp = v_TexCoord * u_GameSize.xy;
+	vec4 hk = textureLod(u_HeightTexture, v_TexCoord, 0.0);
 	vec2 tc = pomCoord(pp); // texture reads of the surface go through the parallax
 	vec3 scene = texture(u_SceneTexture, tc).rgb;
 	vec3 albedo = texture(u_AlbedoTexture, tc).rgb;
@@ -504,6 +656,10 @@ void main()
 	if (obj_relief && bump_w > 0.0) // the game's own light comes from about the same lights: bumps shape it too
 		base *= clamp(1.0 + 2.0 * (bump_sum / bump_w) * min(bump_w * 4.0, 1.0), 0.5, 1.6);
 
+	vec4 air = vec4(0.0), fog = vec4(0.0, 0.0, 0.0, 1.0); // light shafts, sun shadow, mist
+	if (u_Trace.w > 0.0)
+		airAt(hk.x, air, fog);
+
 	// Sun/moon outdoors: a directional light. The game's own image already holds the daylight or moonlight, so the sun
 	// shapes it instead of adding to it: faces toward it brighter, faces away and its traced shadows darker, cloud
 	// shadows drifting over everything. ponytail: screen space, so casters off screen cast nothing.
@@ -516,7 +672,7 @@ void main()
 			sh = clamp((0.55 + 0.45 * dot(N, S)) / 0.75, 0.0, 1.4);
 		else
 			sh = clamp(0.45 + 0.55 * dot(N, S), 0.0, 1.0) * 1.35;
-		float sunlit = 1.0 - traceShadow(P, P + S * 400.0, jitter, px, 6.0);
+		float sunlit = 1.0 - air.a;
 		vec2 wo = vec2(P.x - u_Origin.x, P.z - 2.0 * u_Origin.y); // world anchored, like the mist
 		float cloud = smoothstep(0.4, 0.75, vnoise(vec3(wo.x / 420.0 + u_Fog.z * 0.015, 0.0, wo.y / 840.0 + u_Fog.z * 0.006)));
 		sunlit *= 1.0 - u_Sun2.x * cloud;
@@ -584,103 +740,12 @@ void main()
 	if (u_Depth.x > 0.0) // depth darkening: the far half of the screen fades toward black (lights keep some)
 		color *= 1.0 - u_Depth2.z * smoothstep(0.0, 1.0, far) * (1.0 - 0.5 * emitter);
 
-	// How lit the scene is overall (daylight, night, a dark cave): the game's image against its unlit colors, a few taps
-	// spread over the screen. Haze and rim light follow it.
-	float amb_k = 0.0, amb_a = 0.0;
-	for (int k = 0; k < 9; k++) {
-		vec2 uv = vec2(0.2 + 0.3 * float(k % 3), 0.25 + 0.25 * float(k / 3));
-		amb_k += dot(textureLod(u_SceneTexture, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
-		amb_a += dot(textureLod(u_AlbedoTexture, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
-	}
-	amb_k = clamp(amb_k / max(amb_a, 0.05), 0.0, 1.2) * (1.0 - min(d * 0.4, 0.85));
-
-	// Ground mist: march the view ray from the top of the layer down to this pixel's surface. The ray stays on this
-	// pixel, so a point at height y lies at worldPos(p, y): floors look through the whole layer, a character's legs
-	// through part of it, anything above the layer through none. Lit by the nearby lights (they glow in it) over an
-	// ambient taken from the surroundings and the darkness setting; brighter toward the tops.
-	// Only the ground (not roofs, tagged 0.9) and things with a known height.
-	if (u_Fog.x > 0.0 && hk.x < u_Fog.y && (surface > 0.95 || hk.y > 0.5)) {
-		const int STEPS = 8;
-		float H = u_Fog.y;
-		float dy = (H - hk.x) / float(STEPS);
-		float ds = dy * 2.236; // path length per step: the ray rises 1 per sqrt(5)
-		vec3 o = vec3(-u_Origin.x, 0.0, -2.0 * u_Origin.y); // screen -> world anchored
-		vec3 env = textureLod(u_AlbedoTexture, tc, u_GI.y + 1.0).rgb;
-		vec3 amb = mix(vec3(dot(env, vec3(0.3, 0.59, 0.11))), env, 0.35) * 1.5 * (1.0 - min(d * 0.4, 0.85)) * u_Tint.rgb;
+	float amb_k = v_Ambient; // haze, rim light and fireflies follow how lit the scene is
+	if (misty(hk.xy, surface)) { // the mist glows with the light on this pixel too
 		vec3 glow = light * (u_Lighting.x * 0.45);
-		float T = 1.0;
-		vec3 acc = vec3(0.0);
-		// halos only from lights this stretch of mist can see: one short shadow ray from mid-layer, or a fire behind a
-		// wall glows on the wall's face
-		float hv[12];
-		vec3 Qm = worldPos(perspToOrtho(pp, 0.5 * (H + hk.x)), 0.5 * (H + hk.x));
-		vec2 uvh;
-		for (int i = 0; i < 12; i++) {
-			hv[i] = 1.0;
-			if (i >= u_LightCount || u_Bloom.z <= 0.0 || u_Depth.x <= 0.0)
-				continue;
-			vec3 V = worldPos(u_LightPos[i].xy, u_LightHeight[i].x) - Qm;
-			if (dot(V, V) >= 2.25 * u_LightPos[i].z * u_LightPos[i].z)
-				continue;
-			for (int s = 0; s < 3; s++)
-				hv[i] *= 1.0 - occludedAt(Qm + V * ((float(s) + jitter) * 0.28 + 0.06), px, uvh);
-		}
-		for (int k = 0; k < STEPS; k++) {
-			float y = H - (float(k) + jitter) * dy;
-			vec3 Q = worldPos(perspToOrtho(pp, y), y); // along the perspective ray
-			float sigma = 0.03 * u_Fog.x * mistDensity(Q, o);
-			if (sigma <= 0.0)
-				continue;
-			float a = 1.0 - exp(-sigma * ds);
-			// halos: the mist around each of the strongest lights glows, out to 1.5 radii from the light itself
-			vec3 halo = vec3(0.0);
-			for (int i = 0; i < min(u_LightCount, 12) && u_Bloom.z > 0.0; i++) {
-				vec3 V = worldPos(u_LightPos[i].xy, u_Depth.x > 0.0 ? u_LightHeight[i].x : 40.0) - Q;
-				float x = dot(V, V) / (2.25 * u_LightPos[i].z * u_LightPos[i].z);
-				halo += u_LightColor[i].rgb * u_LightPos[i].w * max(1.0 - x, 0.0) / (1.0 + 12.0 * x) * hv[i];
-			}
-			acc += T * a * (amb * (0.6 + 0.4 * y / H) + glow + halo * (u_Bloom.z * u_Lighting.x * 0.6));
-			T *= 1.0 - a;
-		}
-		float keep = 1.0 - emitter; // spells shine through
-		color = mix(color, color * T + acc, keep);
+		color = mix(color, color * fog.a + fog.rgb + glow * (1.0 - fog.a), 1.0 - emitter); // spells shine through
 	}
-
-	// Light shafts: thin air lit by the strongest lights and the sun, marched along this pixel's view ray from its surface
-	// up to 120 game px. Which lights shaft is decided on the CPU (sticky slots that fade, so they don't pop as lights come
-	// and go). Each sample checks a short shadow ray toward the light, so walls and characters cut dark
-	// stripes into the glow: beams through doorways, past pillars, between trees.
-	if (u_Shafts.x > 0.0 && u_Depth.x > 0.0 && hk.x < 120.0) {
-		const int STEPS = 6;
-		float dy = (120.0 - hk.x) / float(STEPS);
-		vec3 acc = vec3(0.0);
-		vec2 uvd;
-		for (int k = 0; k < STEPS; k++) {
-			float y = hk.x + (float(k) + jitter) * dy;
-			vec3 Q = worldPos(perspToOrtho(pp, y), y);
-			for (int i = 0; i < u_LightCount; i++) {
-				float sw = u_LightHeight[i].y;
-				if (sw <= 0.0)
-					continue;
-				vec3 L3 = worldPos(u_LightPos[i].xy, u_LightHeight[i].x);
-				vec3 V = L3 - Q;
-				float x = dot(V, V) / (4.0 * u_LightPos[i].z * u_LightPos[i].z); // out to 2 radii
-				if (x >= 1.0)
-					continue;
-				float vis = 1.0;
-				for (int s = 0; s < 4; s++)
-					vis *= 1.0 - occludedAt(Q + V * ((float(s) + jitter) * 0.22 + 0.04), px, uvd);
-				acc += u_LightColor[i].rgb * u_LightPos[i].w * (1.0 - x) * (1.0 - x) / (1.0 + 10.0 * x) * vis * sw;
-			}
-			if (u_Sun.w > 0.0 && u_Shafts.y > 0.0) {
-				float vis = 1.0;
-				for (int s = 0; s < 4; s++)
-					vis *= 1.0 - occludedAt(Q + u_Sun.xyz * ((float(s) + jitter) * 50.0 + 4.0), px, uvd);
-				acc += vec3(0.35) * amb_k * u_Tint.rgb * (u_Sun.w * u_Shafts.y) * vis;
-			}
-		}
-		color += acc * (u_Shafts.x * u_Lighting.x * dy * 0.012) * (1.0 - emitter);
-	}
+	color += air.rgb * (1.0 - emitter); // light shafts
 
 	// Floating particles: dust in the light, sparks near fires (lit by their color), fireflies outdoors at night. One
 	// mote per world cell on six layers above the ground, drifting slowly; only those in front of this pixel's surface.
@@ -755,5 +820,6 @@ void main()
 	}
 	FragColor = vec4(color, 1.0);
 }
+#endif
 
 #endif

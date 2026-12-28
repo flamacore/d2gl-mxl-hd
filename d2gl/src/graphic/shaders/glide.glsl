@@ -117,7 +117,7 @@ layout(std140) uniform ubo_Colors {
 
 uniform sampler2DArray u_Texture;
 uniform vec4 u_Shadow;
-uniform vec4 u_SpriteFilter; // x: strength (0 = off), y: 1 / (2 * sigma^2), z: additive effect brightness, w: 1 = steering kernel
+uniform vec4 u_SpriteFilter; // x: strength (0 = off), y: 1 / (2 * sigma^2), z: additive effect brightness
 
 in vec2 v_TexCoord;
 in vec4 v_Color1;
@@ -162,12 +162,17 @@ const float CLASS_STRENGTH[5] = float[](0.0, 0.5, 1.0, 0.75, 0.0);
 
 // Outside the cell the texture is mirrored: D2 cuts walls into 32 px blocks and big sprites into chunks, and
 // repeating the edge texel instead smoothed the edge columns differently, showing every join as a line.
+vec4 texel(float r, bool ckey) // premultiplied; alpha 0 or 1
+{
+	int idx = int(r * 255.0 + 0.5);
+	return ckey && idx == 0 ? vec4(0.0) : vec4(u_Palette[idx].rgb, 1.0);
+}
+
 vec4 fetchTexel(ivec2 p, ivec2 lo, ivec2 hi, bool ckey)
 {
 	p = max(p, 2 * lo - 1 - p); // p < lo: reflected inside (GLSL 3.3 has no integer mix)
 	p = min(p, 2 * hi + 1 - p);
-	int idx = int(texelFetch(u_Texture, ivec3(clamp(p, lo, hi), v_TexIds.x), 0).r * 255.0 + 0.5);
-	return vec4(u_Palette[idx].rgb, (ckey && idx == 0) ? 0.0 : 1.0);
+	return texel(texelFetch(u_Texture, ivec3(clamp(p, lo, hi), v_TexIds.x), 0).r, ckey);
 }
 
 // Per-sprite xBR-lv2 (Hyllian's xBR level 2, CORNER_C, freescale) inside the sprite's own atlas cell,
@@ -181,6 +186,14 @@ const float XBR_LV2 = 2.0;
 vec4 T[25]; // premultiplied texels, (y + 2) * 5 + (x + 2) relative to the texel under the fragment
 
 vec4 tx(int x, int y) { return T[(y + 2) * 5 + (x + 2)]; }
+// The 3x3 middle by offsets only known per pixel. T itself is never indexed that way: it would move from registers to
+// memory, which is slow.
+vec4 pick(ivec2 o)
+{
+	return o.y < 0 ? (o.x < 0 ? tx(-1, -1) : o.x > 0 ? tx(1, -1) : tx(0, -1))
+		: o.y > 0 ? (o.x < 0 ? tx(-1, 1) : o.x > 0 ? tx(1, 1) : tx(0, 1))
+		: (o.x < 0 ? tx(-1, 0) : o.x > 0 ? tx(1, 0) : tx(0, 0));
+}
 float lum(vec4 c) { return c.a > 0.0 ? dot(c.rgb, XBR_Y) : -48.0; }
 vec4 lum4(vec4 a, vec4 b, vec4 c, vec4 d) { return vec4(lum(a), lum(b), lum(c), lum(d)); }
 vec4 df(vec4 a, vec4 b) { return abs(a - b); }
@@ -196,6 +209,11 @@ float cdf(vec4 a, vec4 b) { vec4 d = abs(a - b); return d.r + d.g + d.b + d.a; }
 vec3 steerSample(vec2 tpf, ivec2 tp, float amount, bool ckey, bool soft, out float coverage)
 {
 	vec2 fp = tpf - vec2(tp) + 2.0;      // sample point in T's frame (texel k centre at (k % 5, k / 5) + 0.5)
+	float dl = clamp(max(fwidth(tpf.x), fwidth(tpf.y)), 0.05, 1.0);
+	if (ckey && !soft && g_Class != 3 && T[12].a <= 0.0) { // hard-edged and see-through here: nothing to filter
+		coverage = 0.0;
+		return vec3(0.0);
+	}
 	float v[25];
 	for (int k = 0; k < 25; k++)
 		v[k] = dot(T[k].rgb, vec3(0.2126, 0.7152, 0.0722)) + 0.6 * T[k].a; // premultiplied luma + silhouette
@@ -209,22 +227,23 @@ vec3 steerSample(vec2 tpf, ivec2 tp, float amount, bool ckey, bool soft, out flo
 			jxx += w * g.x * g.x; jxy += w * g.x * g.y; jyy += w * g.y * g.y;
 		}
 	float tr = jxx + jyy;
-	float coh = sqrt((jxx - jyy) * (jxx - jyy) + 4.0 * jxy * jxy) / (tr + 1e-4); // 0 flat or corner, 1 straight edge
-	float th = 0.5 * atan(2.0 * jxy, jxx - jyy + 1e-9);
-	vec2 across = vec2(cos(th), sin(th));
-	float dl = clamp(max(fwidth(tpf.x), fwidth(tpf.y)), 0.05, 1.0);
+	float R = sqrt((jxx - jyy) * (jxx - jyy) + 4.0 * jxy * jxy);
+	float coh = R / (tr + 1e-4); // 0 flat or corner, 1 straight edge
+	vec2 dbl = vec2(jxx - jyy, 2.0 * jxy) / max(R, 1e-9); // cos, sin of twice the angle across the edge
 	float base = mix(0.5, 1.0, amount);
 	float sc = max(mix(base, 0.42, coh), 0.45 * dl); // across the edge: stays crisp
 	float sa = mix(base, 1.0 + 1.4 * amount, coh);    // along it: long when the edge is straight
 	vec2 inv = 0.5 / vec2(sc * sc, sa * sa);
+	// the stretched Gaussian's exponent as a quadratic form in the texel offset: xx, xy, yy
+	vec3 form = vec3(inv.x + inv.y + (inv.x - inv.y) * vec3(dbl.x, 0.0, -dbl.x)) * 0.5;
+	form.y = (inv.x - inv.y) * dbl.y;
 
 	float ws[25];
 	vec4 s1 = vec4(0.0);
 	float wsum = 0.0;
 	for (int k = 0; k < 25; k++) {
 		vec2 d = vec2(k % 5, k / 5) + 0.5 - fp;
-		vec2 r = vec2(dot(d, across), dot(d, vec2(-across.y, across.x)));
-		ws[k] = exp(-dot(r * r, inv));
+		ws[k] = exp(-dot(form, vec3(d.x * d.x, d.x * d.y, d.y * d.y)));
 		s1 += ws[k] * T[k];
 		wsum += ws[k];
 	}
@@ -240,11 +259,9 @@ vec3 steerSample(vec2 tpf, ivec2 tp, float amount, bool ckey, bool soft, out flo
 	vec3 sum = vec3(0.0);
 	float w2 = 0.0;
 	for (int k = 0; k < 25; k++) {
-		if (T[k].a <= 0.0)
-			continue;
-		vec3 dr = T[k].rgb / T[k].a - ref;
+		vec3 dr = T[k].rgb - ref; // texel alpha is 0 or 1
 		float w = ws[k] * T[k].a * exp(-dot(dr, dr) * u_SpriteFilter.y);
-		sum += w * T[k].rgb / T[k].a;
+		sum += w * T[k].rgb;
 		w2 += w;
 	}
 	return w2 > 1e-6 ? sum / w2 : ref;
@@ -261,13 +278,12 @@ vec3 spriteSample(float amount, bool ckey, bool soft, out float coverage)
 	ivec2 hi = lo + dim - 1;
 
 	for (int y = -2; y <= 2; y++)
-		for (int x = -2; x <= 2; x++) {
-			vec4 c = fetchTexel(tp + ivec2(x, y), lo, hi, ckey);
-			T[(y + 2) * 5 + (x + 2)] = vec4(c.rgb * c.a, c.a);
-		}
-	if (u_SpriteFilter.w > 0.5)
-		return steerSample(tpf, tp, amount, ckey, soft, coverage);
-
+		for (int x = -2; x <= 2; x++)
+			T[(y + 2) * 5 + (x + 2)] = fetchTexel(tp + ivec2(x, y), lo, hi, ckey);
+#ifndef XBR // chosen when the shader is built (Context::createGamePipeline): one shader with both runs the steering kernel at half the speed
+	return steerSample(tpf, tp, amount, ckey, soft, coverage);
+}
+#else
 	vec4 A = tx(-1, -1), B = tx(0, -1), C = tx(1, -1);
 	vec4 D = tx(-1, 0), E = tx(0, 0), F = tx(1, 0);
 	vec4 G = tx(-1, 1), H = tx(0, 1), I = tx(1, 1);
@@ -320,7 +336,7 @@ vec3 spriteSample(float amount, bool ckey, bool soft, out float coverage)
 	if (soft && ckey) {
 		ivec2 b0 = ivec2(floor(tpf - 0.5)) - tp;
 		vec2 fb = tpf - 0.5 - vec2(tp + b0);
-		vec4 t00 = tx(b0.x, b0.y), t10 = tx(b0.x + 1, b0.y), t01 = tx(b0.x, b0.y + 1), t11 = tx(b0.x + 1, b0.y + 1);
+		vec4 t00 = pick(b0), t10 = pick(b0 + ivec2(1, 0)), t01 = pick(b0 + ivec2(0, 1)), t11 = pick(b0 + 1);
 		float a = mix(mix(t00.a, t10.a, fb.x), mix(t01.a, t11.a, fb.x), fb.y);
 		vec2 grad = vec2(mix(t10.a - t00.a, t11.a - t01.a, fb.y), mix(t01.a - t00.a, t11.a - t10.a, fb.x));
 		coverage = max(coverage, clamp((a - 0.5) / max(length(grad), 1e-3) / dl + 0.5, 0.0, 1.0));
@@ -340,10 +356,13 @@ vec3 spriteSample(float amount, bool ckey, bool soft, out float coverage)
 	vec2 fo = tpf - 0.5 - vec2(tp + i0);
 	vec3 sum = vec3(0.0);
 	float wsum = 0.0;
-	for (int y = -1; y <= 2; y++)
-		for (int x = -1; x <= 2; x++) {
-			vec4 t = tx(i0.x + x, i0.y + y);
-			vec2 ds = vec2(x, y) - fo;
+	for (int y = -2; y <= 2; y++)
+		for (int x = -2; x <= 2; x++) {
+			ivec2 o = ivec2(x, y) - i0; // i0 is -1 or 0: the 4x4 window lies inside the 5x5 texels
+			if (any(lessThan(o, ivec2(-1))) || any(greaterThan(o, ivec2(2))))
+				continue;
+			vec4 t = tx(x, y);
+			vec2 ds = vec2(o) - fo;
 			vec3 dr = t.rgb - ref;
 			float w = t.a * exp(-dot(ds, ds) * 0.9 - dot(dr, dr) * u_SpriteFilter.y);
 			sum += t.rgb * w;
@@ -351,6 +370,7 @@ vec3 spriteSample(float amount, bool ckey, bool soft, out float coverage)
 		}
 	return wsum > 1e-5 ? mix(ref, sum / wsum, amount) : ref;
 }
+#endif
 
 void main()
 {
