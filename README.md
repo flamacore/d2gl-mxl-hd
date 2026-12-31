@@ -92,6 +92,9 @@ Your existing `d2gl.ini` settings are kept; new options start at their defaults 
 > **Note:** the MXL launcher may restore its own `glide3x.dll` when it updates the game. If the HD-2D tab is missing, copy the file
 > in again.
 
+> [!IMPORTANT]
+> **AI Disclosure:** No generative AI model was used in any process. I actually have rejected a few pull requests that have added AI upscaling. Shaders & tech art work is my own (which is the whole thing here). I have 15+ years of experience in the industry and counting. It's a little bit disheartening to see my own work labelled AI. I of course use Claude to help me code & especially handle boilerplate code like deep engine hooks or just copying my shaders that have existed long before AI has to the project. I also use it for Matrix math for the camera for example but what it needs definitely comes from me. Nothing is designed by AI. Everything is solely my design, my intention and my art direction. Like it or not, that's another discussion but know that every bit there is intention. Not AI dark magic.
+
 ## Settings
 
 Everything is on the **HD-2D** tab of the in-game menu (**Ctrl+O**). The **HD-2D Effects** checkbox at the top is a master switch:
